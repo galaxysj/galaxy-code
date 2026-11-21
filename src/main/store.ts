@@ -52,6 +52,7 @@ function defaultSettings(): Settings {
   for (const id of ACCOUNT_IDS) accounts[id] = { enabled: true, binaryPath: '' }
   return {
     theme: 'system',
+    newUi: true,
     terminalOutput: 'foreground',
     toolDensity: 'default',
     foldWork: true,

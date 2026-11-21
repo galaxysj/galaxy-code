@@ -36,6 +36,7 @@ function ChatHeader({ chat, sidebarOpen }: { chat: Chat | null; sidebarOpen: boo
   const newChat = useStore((s) => s.newChat)
   const project = useStore((s) => s.projects.find((p) => p.id === (chat ? chat.projectId : s.draft.projectId)))
   const homeDir = useStore((s) => s.homeDir)
+  const newUi = useStore((s) => s.settings.newUi)
   const [editing, setEditing] = useState(false)
   const [title, setTitle] = useState('')
 
@@ -101,9 +102,12 @@ function ChatHeader({ chat, sidebarOpen }: { chat: Chat | null; sidebarOpen: boo
         </span>
       )}
       {chat && <OverviewButton />}
-      <IconButton label={panelOpen ? 'Hide side panel' : 'Show side panel'} active={panelOpen} onClick={() => setPanel(!panelOpen)}>
-        <PanelRight size={15} />
-      </IconButton>
+      {/* New UI: while the panel is open, its own tab strip holds this button at the same spot on the right edge. */}
+      {!(newUi && panelOpen) && (
+        <IconButton label={panelOpen ? 'Hide side panel' : 'Show side panel'} active={panelOpen} onClick={() => setPanel(!panelOpen)}>
+          <PanelRight size={15} />
+        </IconButton>
+      )}
     </div>
   )
 }
@@ -159,6 +163,7 @@ export function App(): ReactNode {
   const gitError = useStore((s) => s.gitError)
   const appError = useStore((s) => s.appError)
   const updateSettings = useStore((s) => s.updateSettings)
+  const newUi = useStore((s) => s.settings.newUi)
   const savedSidebar = useStore((s) => s.settings.sidebarWidth)
   const savedPanel = useStore((s) => s.settings.panelWidth)
   const chat = useActiveChat()
@@ -226,7 +231,7 @@ export function App(): ReactNode {
   const root = chat?.worktree?.path ?? project?.path ?? null
 
   return (
-    <div className="app-shell relative flex h-full text-fg">
+    <div className="app-shell relative flex h-full text-fg" data-new-ui={newUi || undefined}>
       <aside aria-hidden={!sidebarOpen} inert={!sidebarOpen} className={cn('sidebar-surface animated-pane relative shrink-0 overflow-hidden', resizing === 'sidebar' && 'pane-resizing', settingsOpen && 'invisible')} style={{ width: sidebarOpen ? sidebarWidth : 0, opacity: sidebarOpen ? 1 : 0, pointerEvents: sidebarOpen ? 'auto' : 'none' }}>
         <div className="animated-pane-content absolute inset-y-0 left-0" style={{ width: sidebarWidth, transform: sidebarOpen ? 'translateX(0)' : 'translateX(-16px)' }}>
           <Sidebar />
@@ -234,7 +239,7 @@ export function App(): ReactNode {
       </aside>
       {sidebarOpen && !settingsOpen && <Resizer gutter={sidebarWidth} width={sidebarWidth} min={SIDEBAR_MIN_WIDTH} max={SIDEBAR_MAX_WIDTH} direction={1} onChange={setSidebarWidth} onStart={() => setResizing('sidebar')} onEnd={() => setResizing(null)} onCommit={(width) => void updateSettings({ sidebarWidth: Math.round(width) })} />}
       <div className={cn('workspace-surface flex min-w-0 flex-1 overflow-hidden', settingsOpen && 'invisible')}>
-        <main className={cn('chat-surface flex min-w-[380px] flex-1 flex-col overflow-hidden', (sidebarOpen || panelOpen) && 'm-1.5 rounded-xl shadow-[0_0_0_1px_var(--border)]')}>
+        <main className={cn('chat-surface flex min-w-[380px] flex-1 flex-col overflow-hidden', !newUi && (sidebarOpen || panelOpen) && 'm-1.5 rounded-xl shadow-[0_0_0_1px_var(--border)]')}>
           <ChatHeader chat={chat} sidebarOpen={sidebarOpen} />
           {chat ? (
             <div className="flex min-h-0 flex-1 flex-col" style={{ '--chat-shift': `${chatShift}px` } as CSSProperties}>
@@ -247,7 +252,7 @@ export function App(): ReactNode {
         </main>
         <aside aria-hidden={!panelOpen} inert={!panelOpen} className={cn('animated-pane relative shrink-0 overflow-hidden', resizing === 'panel' && 'pane-resizing')} style={{ width: panelOpen ? Math.min(panelWidth, maxPanel()) : 0, opacity: panelOpen ? 1 : 0, pointerEvents: panelOpen ? 'auto' : 'none' }}>
           <Resizer width={Math.min(panelWidth, maxPanel())} min={MIN_PANEL_WIDTH} max={maxPanel()} direction={-1} onChange={setPanelWidth} onStart={() => setResizing('panel')} onEnd={() => setResizing(null)} onCollapse={() => { setResizing(null); useStore.getState().setPanel(false) }} onExpand={() => { setResizing(null); if (useStore.getState().panelTabs.length) useStore.setState({ panelOpen: true }) }} onCommit={(width) => void updateSettings({ panelWidth: Math.round(width) })} />
-          <div className="animated-pane-content absolute inset-y-1.5 left-px right-1.5 overflow-hidden rounded-xl shadow-[inset_0_0_0_1px_var(--border)]" style={{ transform: panelOpen ? 'translateX(0)' : 'translateX(16px)' }}>
+          <div className={cn('animated-pane-content absolute overflow-hidden', newUi ? 'inset-0 border-l border-line' : 'inset-y-1.5 left-px right-1.5 rounded-xl shadow-[inset_0_0_0_1px_var(--border)]')} style={{ transform: panelOpen ? 'translateX(0)' : 'translateX(16px)' }}>
             <SidePanel root={root} covered={settingsOpen !== null || attachmentPreview !== null || !panelOpen} />
           </div>
         </aside>

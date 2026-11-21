@@ -249,6 +249,9 @@ export interface AutoRouterSettings {
 
 export interface Settings {
   theme: ThemeMode
+  newUi: boolean
+  /** Tools pinned on the New UI new-tab page, in order. */
+  newTabPinned?: string[]
   terminalOutput: TerminalOutputMode
   toolDensity: ToolDensity
   /** Fold a finished turn's work under "Worked for" above its final response. */
