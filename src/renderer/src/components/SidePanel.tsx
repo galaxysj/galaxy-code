@@ -2,6 +2,7 @@ import { artifactTitle, isDocumentArtifact, isScreenshotArtifact, isTasksArtifac
 import { TaskMark } from './TaskMark'
 import { DesktopPane } from './DesktopPane'
 import { BrowserDesign } from './BrowserDesign'
+import { NewTabPage, type NewTabTool } from './NewTabPage'
 import { VisualViewBody } from './VisualView'
 import hljs from 'highlight.js/lib/common'
 import { unavailableAccounts } from '@shared/catalog'
@@ -81,6 +82,7 @@ function BrowserPane({ visible, tabId, root }: { visible: boolean; tabId: string
   const [address, setAddress] = useState(state.url)
   const [editing, setEditing] = useState(false)
   const hasPage = state.url !== ''
+  const showNewTabPage = useStore((s) => s.settings.newUi) && !hasPage
   const popoverShown = usePopoverShown()
   // A still of the page, shown in place of the native view while a popover needs to sit above it.
   const [frame, setFrame] = useState<string | null>(null)
@@ -107,7 +109,7 @@ function BrowserPane({ visible, tabId, root }: { visible: boolean; tabId: string
     const observer = new ResizeObserver(measure)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [])
+  }, [showNewTabPage])
   const scale = responsive && space.width > 0 ? Math.min(1, (space.width - RESPONSIVE_MARGIN * 2) / responsive.width, (space.height - RESPONSIVE_MARGIN * 2) / responsive.height) : 1
   const responsiveKey = responsive ? `${responsive.width}x${responsive.height}` : ''
   // A size the agent sets turns responsive mode on too, so the page always shows whole and the glow and cursor sit on it.
@@ -220,6 +222,14 @@ function BrowserPane({ visible, tabId, root }: { visible: boolean; tabId: string
     const value = address.trim()
     if (value) void window.galaxy.browser.navigate(value, tabId).catch((error) => useStore.getState().notify(String(error), 'error'))
     setEditing(false)
+  }
+
+  if (showNewTabPage) {
+    return (
+      <div className={cn('h-full', !visible && 'hidden')}>
+        <NewTabPage tabId={tabId} visible={visible} onOpen={(type) => openNewTabTool(type, tabId, root)} />
+      </div>
+    )
   }
 
   return (
@@ -745,7 +755,7 @@ function TerminalPane({ tab, visible }: { tab: WorkspaceTab; visible: boolean })
     const update = (): void => {
       const light = document.documentElement.dataset.theme === 'light'
       term.options.theme = {
-        background: light ? '#ffffff' : '#000000',
+        background: light ? '#ffffff' : '#1a1a1a',
         foreground: light ? '#26251e' : '#e7e7e5',
         cursor: light ? '#26251e' : '#e7e7e5',
         selectionBackground: light ? '#b8d6f5' : '#354b66'
@@ -1121,6 +1131,7 @@ function ReviewPane({ tab, visible }: { tab: WorkspaceTab; visible: boolean }): 
 
 export function SidePanel({ root, covered }: { root: string | null; covered: boolean }): ReactNode {
   const tab = useStore((s) => s.panelTab)
+  const newUi = useStore((s) => s.settings.newUi)
   const tabs = useStore((s) => s.panelTabs)
   const browserStates = useStore((s) => s.browserStates)
   const openFiles = useStore((s) => s.openFiles)
@@ -1171,7 +1182,7 @@ export function SidePanel({ root, covered }: { root: string | null; covered: boo
   }, [activeTab, tabs.length])
 
   return (
-    <div className="flex h-full min-w-0 flex-col bg-bg">
+    <div className={cn('flex h-full min-w-0 flex-col bg-bg', newUi && 'chat-surface')}>
       <div className="relative flex h-[46px] shrink-0 items-center gap-1.5 bg-bg px-2">
         <div ref={strip} className="panel-tab-strip no-drag relative flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1.5 px-px" style={{ maxWidth: tabs.reduce((width, tab) => width + (tab.pinned ? 58 : 224), 0) }}>
           {tabs.map((entry) => {
@@ -1183,7 +1194,7 @@ export function SidePanel({ root, covered }: { root: string | null; covered: boo
               key={entry.id}
               data-tab-id={entry.id}
               onContextMenu={(event) => { event.preventDefault(); setContext({ id: entry.id, x: event.clientX, y: event.clientY }) }}
-              className={cn('tab-enter group/tab flex h-8 items-center rounded-xl border px-2.5 text-[12px] transition-all', active ? 'relative border-line bg-elev text-fg shadow-[0_2px_6px_rgba(0,0,0,0.08)]' : 'border-transparent text-muted hover:bg-hover hover:text-fg')}
+              className={cn('tab-enter group/tab flex h-8 items-center rounded-xl border px-2.5 text-[12px] transition-all', active ? (newUi ? 'relative border-transparent bg-hover text-fg' : 'relative border-line bg-elev text-fg shadow-[0_2px_6px_rgba(0,0,0,0.08)]') : 'border-transparent text-muted hover:bg-hover hover:text-fg')}
               style={entry.pinned ? { flex: '0 0 54px', width: 54 } : { flex: '1 1 200px', minWidth: 105, maxWidth: 220 }}
             >
               {renaming === entry.id ? <input autoFocus value={renameValue} aria-label="Tab name" onChange={(event) => setRenameValue(event.target.value)} onBlur={commitRename} onKeyDown={(event) => { if (event.key === 'Enter') commitRename(); if (event.key === 'Escape') setRenaming(null) }} className="min-w-0 flex-1 rounded border border-line-strong bg-elev px-1 text-[12px] text-fg" /> : <button type="button" onClick={() => setPanel(true, entry.id)} className="flex h-full min-w-0 flex-1 items-center gap-2" title={title}>
@@ -1203,8 +1214,8 @@ export function SidePanel({ root, covered }: { root: string | null; covered: boo
           )})}
         </div>
         <button type="button" aria-label="New tab" title="New tab" onClick={() => void createTab('browser', root)} className="no-drag flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-hover hover:text-fg"><Plus size={15} /></button>
-        <div className="ml-auto"><IconButton label="Close panel" onClick={() => setPanel(false)}>
-          <X size={15} />
+        <div className="ml-auto"><IconButton label={newUi ? 'Hide side panel' : 'Close panel'} onClick={() => setPanel(false)}>
+          {newUi ? <PanelRight size={15} /> : <X size={15} />}
         </IconButton></div>
         {/* In the body, since the transform of the sliding pane would make `fixed` count from the pane and not the window. */}
         {createPortal(<div ref={contextAnchor} className="no-drag pointer-events-none fixed h-px w-px" style={{ left: context?.x ?? 0, top: context?.y ?? 0 }} />, document.body)}
@@ -1285,6 +1296,13 @@ const NEW_TAB_TOOLS = [
 const TOOL_MIN_WIDTH = 92
 const TOOL_GAP = 8
 
+function openNewTabTool(type: NewTabTool, tabId: string, root: string | null): void {
+  const store = useStore.getState()
+  if (type === 'side') { store.closePanelTab(tabId); void store.openSideChat() }
+  else if (type === 'desktop') { store.closePanelTab(tabId); store.addPanelTab({ id: `desktop:${crypto.randomUUID()}`, type: 'desktop', title: 'Desktop Apps' }) }
+  else void store.createPanelTab(type, root, tabId)
+}
+
 /** The tools on an empty tab. Those that do not fit move, from the right, into an Other Tools menu. */
 function NewTabTools({ tabId, root }: { tabId: string; root: string | null }): ReactNode {
   const box = useRef<HTMLDivElement>(null)
@@ -1303,12 +1321,7 @@ function NewTabTools({ tabId, root }: { tabId: string; root: string | null }): R
   const shown = fits(all) ? all : Math.max(0, Array.from({ length: all }, (_, index) => all - 1 - index).find((count) => fits(count + 1)) ?? 0)
   const visible = NEW_TAB_TOOLS.slice(0, shown)
   const hidden = NEW_TAB_TOOLS.slice(shown)
-  const open = (type: (typeof NEW_TAB_TOOLS)[number]['type']): void => {
-    const store = useStore.getState()
-    if (type === 'side') { store.closePanelTab(tabId); void store.openSideChat() }
-    else if (type === 'desktop') { store.closePanelTab(tabId); store.addPanelTab({ id: `desktop:${crypto.randomUUID()}`, type: 'desktop', title: 'Desktop Apps' }) }
-    else void store.createPanelTab(type, root, tabId)
-  }
+  const open = (type: NewTabTool): void => openNewTabTool(type, tabId, root)
   const button = 'flex min-w-0 flex-col items-center gap-2 rounded-xl border border-line bg-elev px-2 py-4 text-[12px] text-muted transition-all hover:border-line-strong hover:bg-hover hover:text-fg disabled:cursor-default disabled:opacity-40 disabled:hover:bg-elev'
   return (
     <div ref={box} className="grid w-full max-w-[580px] gap-2" style={{ gridTemplateColumns: `repeat(${visible.length + (hidden.length ? 1 : 0)}, minmax(0, 1fr))` }}>

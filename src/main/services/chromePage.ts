@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { Script } from 'node:vm'
 import { truncateEnd } from '../util'
 import type { BrowserAction, BrowserResult } from './browser'
+import { agentCursorScript, type CursorUpdate } from './browserCursor'
 import { formatPageSnapshot, keyEvent, locateScript, SNAPSHOT_SCRIPT, type PageSnapshot } from './browserPage'
 import type { CdpParameters, ChromeCdp } from './chromeCdp'
 
@@ -23,6 +24,7 @@ export function chromePageUrl(url: string): boolean {
 }
 
 const DIALOG_ACTIONS = new Set<BrowserAction['action']>(['navigate', 'click', 'drag', 'type', 'press', 'evaluate', 'back', 'forward', 'reload'])
+const CURSOR_WORLD = 'galaxy-agent-cursor'
 
 /** Parse locally so evaluating an expression with a nested return never runs it twice. */
 function evaluationSource(source: string): string {
@@ -39,6 +41,9 @@ export class ChromePage {
   private mainFrame = ''
   private loading = false
   private shot: (Size & { viewport: Size }) | null = null
+  private cursorContext: number | null = null
+  private cursorPosition: Point | null = null
+  private documentVersion = 0
   private answerDialogs = false
   private dialogReply: { accept: boolean; text?: string } | null = null
   private readonly dialogs: string[] = []
@@ -61,7 +66,14 @@ export class ChromePage {
       if (!frame.parentId) {
         this.mainFrame = frame.id
         this.shot = null
+        this.cursorContext = null
+        this.cursorPosition = null
+        this.documentVersion++
       }
+    }
+    if (method === 'Runtime.executionContextsCleared' || (method === 'Runtime.executionContextDestroyed' && params.executionContextId === this.cursorContext)) {
+      this.cursorContext = null
+      this.documentVersion++
     }
     if (method === 'Page.javascriptDialogOpening' && this.answerDialogs) {
       const reply = this.dialogReply
@@ -108,6 +120,47 @@ export class ChromePage {
     const deadline = Date.now() + 10000
     await delay(160, undefined, { signal })
     while (this.loading && Date.now() < deadline) await delay(100, undefined, { signal })
+    if (this.cursorContext === null) await this.showCursor(signal)
+  }
+
+  private async updateCursor(update: CursorUpdate, signal?: AbortSignal): Promise<number> {
+    try {
+      if (this.cursorContext === null) {
+        if (update.action === 'remove') return 0
+        const version = this.documentVersion
+        const { executionContextId } = await this.send<{ executionContextId: number }>('Page.createIsolatedWorld', {
+          frameId: this.mainFrame,
+          worldName: CURSOR_WORLD
+        }, signal, 750)
+        if (version !== this.documentVersion) return 0
+        this.cursorContext = executionContextId
+      }
+      const source = agentCursorScript({ ...update, glow: true, removeOnPageHide: true })
+      const expression = `window === top && (${canControlAddress.toString()})(location.href) ? (${source}) : 0`
+      const { result } = await this.send<Evaluation<number>>('Runtime.evaluate', {
+        expression,
+        contextId: this.cursorContext,
+        returnByValue: true
+      }, signal, 750)
+      return result.value ?? 0
+    } catch {
+      // Page navigation and tab closure can invalidate the world while the effect is drawn.
+      return 0
+    }
+  }
+
+  private showCursor(signal?: AbortSignal): Promise<number> {
+    return this.updateCursor(this.cursorPosition ? { action: 'show', ...this.cursorPosition } : { action: 'center' }, signal)
+  }
+
+  async removeCursor(): Promise<void> {
+    await this.updateCursor({ action: 'remove' })
+  }
+
+  private async moveCursor(point: Point, signal?: AbortSignal): Promise<void> {
+    this.cursorPosition = point
+    const duration = await this.updateCursor({ action: 'move', ...point }, signal)
+    if (duration) await delay(duration, undefined, { signal })
   }
 
   private async describe(includeText: boolean, signal?: AbortSignal): Promise<string> {
@@ -132,16 +185,20 @@ export class ChromePage {
     return this.send('Input.dispatchMouseEvent', { type, ...point, ...params }, signal, timeout)
   }
 
+  private async locate(action: BrowserAction, signal?: AbortSignal): Promise<Point> {
+    if (action.x !== undefined || action.y !== undefined) return this.point(action.x, action.y, signal)
+    if (action.ref === undefined && !action.selector) throw new Error('Provide a ref from a snapshot, a CSS selector, or screenshot coordinates.')
+    const element = await this.evaluate<(Point & { hit: boolean }) | null>(locateScript(action), signal)
+    if (!element?.hit) throw new Error('The element is missing or covered. Take a new snapshot or screenshot.')
+    return { x: element.x, y: element.y }
+  }
+
   private async click(action: BrowserAction, signal?: AbortSignal): Promise<void> {
-    let point: Point
-    if (action.x !== undefined || action.y !== undefined) point = await this.point(action.x, action.y, signal)
-    else {
-      if (action.ref === undefined && !action.selector) throw new Error('Provide a ref from a snapshot, a CSS selector, or screenshot coordinates.')
-      const element = await this.evaluate<(Point & { hit: boolean }) | null>(locateScript(action), signal)
-      if (!element?.hit) throw new Error('The element is missing or covered. Take a new snapshot or screenshot.')
-      point = { x: element.x, y: element.y }
-    }
-    await this.mouse('mouseMoved', { x: point.x, y: point.y }, {}, signal)
+    await this.moveCursor(await this.locate(action, signal), signal)
+    const point = await this.locate(action, signal)
+    this.cursorPosition = point
+    await this.updateCursor({ action: 'click', ...point }, signal)
+    await this.mouse('mouseMoved', point, {}, signal)
     const button = { button: 'left', clickCount: 1 }
     signal?.throwIfAborted()
     try {
@@ -156,6 +213,8 @@ export class ChromePage {
   private async drag(action: BrowserAction, signal?: AbortSignal): Promise<void> {
     const from = await this.point(action.x, action.y, signal)
     const to = await this.point(action.toX, action.toY, signal)
+    await this.moveCursor(from, signal)
+    await this.updateCursor({ action: 'press', ...from }, signal)
     await this.mouse('mouseMoved', from, {}, signal)
     const button = { button: 'left', clickCount: 1 }
     let last = from
@@ -165,10 +224,13 @@ export class ChromePage {
       for (let step = 1; step <= 12; step++) {
         last = { x: from.x + (to.x - from.x) * step / 12, y: from.y + (to.y - from.y) * step / 12 }
         await this.mouse('mouseMoved', last, { button: 'left', buttons: 1 }, signal)
+        await this.updateCursor({ action: 'show', ...last }, signal)
         await delay(16, undefined, { signal })
       }
     } finally {
       await this.mouse('mouseReleased', last, { ...button, buttons: 0 }, undefined, 1500).catch(() => {})
+      this.cursorPosition = last
+      await this.updateCursor({ action: 'release' }, signal)
     }
     signal?.throwIfAborted()
   }
@@ -194,6 +256,7 @@ export class ChromePage {
   async act(action: BrowserAction, signal?: AbortSignal): Promise<BrowserResult> {
     this.answerDialogs = DIALOG_ACTIONS.has(action.action)
     try {
+      await this.showCursor(signal)
       const result = await this.run(action, signal)
       const dialogs = this.dialogs.splice(0)
       return dialogs.length ? { ...result, text: `${result.text}\n\nBrowser dialogs:\n${dialogs.join('\n')}` } : result
@@ -243,6 +306,7 @@ export class ChromePage {
         const deltaY = deltaX ? 0 : action.direction === 'up' ? -amount : amount
         if (action.x !== undefined || action.y !== undefined) {
           const at = await this.point(action.x, action.y, signal)
+          await this.moveCursor(at, signal)
           await this.mouse('mouseWheel', at, { deltaX, deltaY }, signal)
         } else await this.evaluate(`window.scrollBy({ left: ${deltaX}, top: ${deltaY}, behavior: 'instant' })`, signal)
         await delay(180, undefined, { signal })
@@ -250,6 +314,8 @@ export class ChromePage {
       }
       case 'screenshot': {
         const viewport = await this.viewport(signal)
+        // Give the cursor and edge glow time to paint before capturing the tab.
+        await delay(200, undefined, { signal })
         const { data } = await this.send<{ data: string }>('Page.captureScreenshot', { format: 'jpeg', quality: 82, captureBeyondViewport: false }, signal)
         const size = nativeImage.createFromBuffer(Buffer.from(data, 'base64')).getSize()
         if (!size.width || !size.height) throw new Error('Chrome returned an empty screenshot.')

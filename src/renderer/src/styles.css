@@ -28,10 +28,10 @@
 :root,
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --bg: #161616;
-  --bg-sidebar: #111111;
-  --bg-elev: #1e1e1e;
-  --bg-inset: #101010;
+  --bg: #1a1a1a;
+  --bg-sidebar: #131313;
+  --bg-elev: #232323;
+  --bg-inset: #151515;
   --bg-hover: rgba(255, 255, 255, 0.055);
   --bg-active: rgba(255, 255, 255, 0.09);
   --border: rgba(255, 255, 255, 0.08);
@@ -102,18 +102,26 @@
   --hl-tag: #c9382c;
 }
 
-.chat-surface {
-  --bg: #000000;
-  --bg-elev: #000000;
-  --bg-inset: #000000;
+.chat-surface,
+.settings-surface {
+  --bg: #1a1a1a;
   background: var(--bg);
   color: var(--fg);
 }
 
-:root[data-theme='light'] .chat-surface {
+:root[data-theme='light'] :is(.chat-surface, .settings-surface) {
   --bg: #ffffff;
-  --bg-elev: #ffffff;
-  --bg-inset: #ffffff;
+}
+
+/* Dark keeps cards and inputs a step off the surface; light lets them blend in. */
+.chat-surface {
+  --bg-elev: #232323;
+  --bg-inset: #151515;
+}
+
+:root[data-theme='light'] .chat-surface {
+  --bg-elev: var(--bg);
+  --bg-inset: var(--bg);
 }
 
 /* Element defaults live in the base layer so utilities can override them. */
@@ -858,18 +866,50 @@
   background: transparent;
 }
 
-:root[data-sidebar-material] .app-shell {
+:root[data-sidebar-material] .app-shell:not([data-new-ui]) {
   background: rgba(17, 17, 17, 0.32);
 }
 
-:root[data-sidebar-material][data-theme='light'] .app-shell {
+:root[data-sidebar-material][data-theme='light'] .app-shell:not([data-new-ui]) {
   background: rgba(242, 241, 237, 0.32);
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  :root[data-sidebar-material] .app-shell {
+  :root[data-sidebar-material] .app-shell:not([data-new-ui]) {
     background: var(--bg-sidebar);
   }
+}
+
+.app-shell[data-new-ui] {
+  background: var(--bg);
+}
+
+/* New UI: grays one step lighter. */
+:root[data-theme='light'] .app-shell[data-new-ui] {
+  --bg-hover: rgba(38, 37, 30, 0.035);
+  --bg-active: rgba(38, 37, 30, 0.06);
+  --border: rgba(38, 37, 30, 0.07);
+  --border-strong: rgba(38, 37, 30, 0.14);
+  --fg-muted: #85847c;
+  --fg-subtle: #b0afa8;
+}
+
+.app-shell[data-new-ui] .sidebar-surface {
+  background: var(--bg-sidebar);
+  box-shadow: inset -1px 0 var(--border);
+  color: var(--fg);
+}
+
+:root[data-theme='light'] .app-shell[data-new-ui] .sidebar-surface {
+  background: #f9fafa;
+  box-shadow: inset -1px 0 var(--border);
+  color: var(--fg);
+}
+
+.app-shell[data-new-ui] .settings-surface {
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 /* The live Markdown editor renders with the chat's Markdown styles. */

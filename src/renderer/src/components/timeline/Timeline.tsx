@@ -378,7 +378,9 @@ function buildBlocks(items: Item[], all: Item[], topLevel: boolean, compact = fa
       // Fold everything before the final response under the turn's duration.
       const answerAt = blocks.findLastIndex((block, at) => at >= blockStart && block.type === 'item' && block.item.kind === 'assistant')
       const workEnd = answerAt === -1 ? blocks.length : answerAt
-      if (fold) blocks.splice(blockStart, workEnd - blockStart, { type: 'work', item, blocks: blocks.slice(blockStart, workEnd) })
+      // A turn that used no tools has nothing to fold away.
+      const foldTurn = fold && tools.length > 0
+      if (foldTurn) blocks.splice(blockStart, workEnd - blockStart, { type: 'work', item, blocks: blocks.slice(blockStart, workEnd) })
       const presented = tools.filter((tool) => tool.tool === 'present' && tool.status === 'done' && !!tool.meta?.files?.length)
       if (presented.length) blocks.push({ type: 'present', items: presented, key: item.id })
       blocks.push({ type: 'turn', item, changes: mergeDiffs(tools), answer: lastAnswer?.text ?? '', folded: fold })
@@ -446,7 +448,7 @@ function Blocks({ blocks, ctx, running = false, stickyMessages = false }: { bloc
 }
 
 /** What the agent is doing right now, in a few words, for the collapsed status line. Null while it writes its reply. */
-function liveStatus(items: Item[]): string | null {
+function liveStatus(items: Item[], idle = 'Planning Next Moves'): string | null {
   for (let index = items.length - 1; index >= 0; index--) {
     const item = items[index]
     if (item.kind === 'reasoning' && item.streaming) return thinkingTopic(item.text) ?? 'Thinking'
@@ -456,10 +458,11 @@ function liveStatus(items: Item[]): string | null {
       return item.tool === 'bash' ? `Running ${title.charAt(0).toLowerCase()}${title.slice(1)}` : title
     }
   }
-  return 'Planning Next Moves'
+  return idle
 }
 
-function WorkingIndicator({ since, status = 'Planning Next Moves' }: { since: number; status?: string }): ReactNode {
+function WorkingIndicator({ since, status }: { since: number; status?: string }): ReactNode {
+  const newUi = useStore((s) => s.settings.newUi)
   const [, tick] = useState(0)
   useEffect(() => {
     const timer = setInterval(() => tick((n) => n + 1), 1000)
@@ -469,7 +472,7 @@ function WorkingIndicator({ since, status = 'Planning Next Moves' }: { since: nu
   return (
     <div className="flex h-7 items-center gap-2 overflow-hidden text-[13.8px] font-[450]">
       {/* Only the words that change roll up, the old ones out the top. */}
-      <span className="shimmer min-w-0 truncate"><RollingText text={status} /></span>
+      <span className="shimmer min-w-0 truncate"><RollingText text={status ?? (newUi ? 'Thinking' : 'Planning Next Moves')} /></span>
       {elapsed > 5000 && <span className="font-mono text-[11px] tabular-nums text-subtle">{formatDuration(elapsed)}</span>}
     </div>
   )
@@ -514,6 +517,7 @@ export function Timeline({ chat, items, root }: TimelineProps): ReactNode {
   const [atBottom, setAtBottom] = useState(true)
   const compact = useStore((s) => s.settings.toolDensity === 'compact')
   const fold = useStore((s) => s.settings.foldWork !== false)
+  const newUi = useStore((s) => s.settings.newUi)
   const expand = useStore((s) => s.settings.expandToolCalls !== false)
 
   const { top, ctx } = useMemo(() => {
@@ -568,7 +572,7 @@ export function Timeline({ chat, items, root }: TimelineProps): ReactNode {
 
   const lastUser = [...top].reverse().find((i) => i.kind === 'user')
   const hasActivity = top.slice(lastUser ? top.indexOf(lastUser) + 1 : 0).some(hasLiveActivity)
-  const status = chat.compacting ? 'Compacting context' : liveStatus(top.slice(lastUser ? top.indexOf(lastUser) + 1 : 0))
+  const status = chat.compacting ? 'Compacting context' : liveStatus(top.slice(lastUser ? top.indexOf(lastUser) + 1 : 0), newUi ? 'Thinking' : 'Planning Next Moves')
 
   return (
     <div className="relative min-h-0 flex-1">

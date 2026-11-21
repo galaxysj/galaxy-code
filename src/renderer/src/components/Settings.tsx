@@ -136,6 +136,11 @@ function GeneralSection(): ReactNode {
     .flatMap((provider) => provider.models.map((model) => ({ value: customModelId(provider.id, model), label: `${provider.name} · ${model}` })))
   return (
     <>
+      <Card className="mb-7">
+        <RowItem label="New UI" hint="Use a light gray sidebar, an integrated chat layout, and a docked right panel.">
+          <Switch checked={settings.newUi} onChange={(newUi) => void update({ newUi })} label="New UI" />
+        </RowItem>
+      </Card>
       <Section title="Appearance">
         <Card>
           <RowItem label="Theme">
@@ -2322,7 +2327,7 @@ export function SettingsPage(): ReactNode {
   return (
     // No background of its own: the app behind hides, so the window's see-through tint carries through here too.
     <div className="fixed inset-0 z-30 flex text-fg">
-      <nav className="flex shrink-0 flex-col gap-0.5 px-2.5 pb-3" style={{ width }}>
+      <nav className="sidebar-surface flex shrink-0 flex-col gap-0.5 px-2.5 pb-3" style={{ width }}>
         <div className={cn('drag h-[46px] shrink-0', platform === 'darwin' && 'ml-[74px]')} />
         <button
           type="button"
@@ -2354,7 +2359,7 @@ export function SettingsPage(): ReactNode {
         })}
       </nav>
       <Resizer gutter={width} width={width} min={SIDEBAR_MIN_WIDTH} max={SIDEBAR_MAX_WIDTH} direction={1} onChange={setWidth} onCommit={(next) => void updateSettings({ sidebarWidth: Math.round(next) })} />
-      <main className="m-1.5 min-w-0 flex-1 overflow-hidden rounded-xl bg-bg shadow-[0_0_0_1px_var(--border)]">
+      <main className="settings-surface m-1.5 min-w-0 flex-1 overflow-hidden rounded-xl shadow-[0_0_0_1px_var(--border)]">
         <div className="h-full overflow-y-auto">
           <div className="mx-auto w-full max-w-[720px] px-8 pb-12 pt-10">
             <h2 className="mb-6 flex items-center gap-2 text-[19px] font-semibold text-fg">

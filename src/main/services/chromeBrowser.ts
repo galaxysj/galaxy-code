@@ -44,6 +44,7 @@ class ChromeBrowser {
   private readonly tabs = new Map<string, TargetInfo>()
   private readonly pages = new Map<string, ChromePage>()
   private readonly sessions = new Map<string, ChromePage>()
+  private cursorPage: ChromePage | null = null
   private queue: Promise<unknown> = Promise.resolve()
   private stopped = false
 
@@ -57,12 +58,19 @@ class ChromeBrowser {
         signal?.removeEventListener('abort', cancel)
         if (signal?.aborted) return
         try {
-          resolve(await operation())
+          resolve(await operation().finally(() => this.setCursorPage(null)))
         } catch (err) {
           reject(err)
         }
       })
     })
+  }
+
+  private async setCursorPage(page: ChromePage | null): Promise<void> {
+    if (this.cursorPage === page) return
+    const previous = this.cursorPage
+    this.cursorPage = page
+    await previous?.removeCursor()
   }
 
   private async start(signal?: AbortSignal): Promise<ChromeCdp> {
@@ -170,6 +178,7 @@ class ChromeBrowser {
     }
     selectTab(id)
     if (action.action === 'close') {
+      if (this.cursorPage === this.pages.get(id)) await this.setCursorPage(null)
       await connection.send('Target.closeTarget', { targetId: id }, undefined, signal)
       const deadline = Date.now() + 3000
       while (connection.alive && this.tabs.has(id) && Date.now() < deadline) await delay(100, undefined, { signal })
@@ -180,6 +189,7 @@ class ChromeBrowser {
 
     const page = await this.attach(connection, id)
     signal?.throwIfAborted()
+    await this.setCursorPage(page)
     const result = await page.act(url === undefined ? action : { ...action, action: 'navigate', url, background }, signal)
     const tabIndex = this.controllableTabs().findIndex((tab) => tab.targetId === id) + 1
     return {
