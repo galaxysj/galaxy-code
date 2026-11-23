@@ -4,7 +4,7 @@ import type { AssistantItem, Chat, FileDiff, Item, MentionChip, NoticeItem, Reas
 import { basename, cn, formatBytes, formatDuration, plural } from '../../lib/utils'
 import { COMMENTS_MARKER } from '../../lib/comments'
 import { GIT_COMMAND_ICON, gitCommandFor } from '../../lib/gitCommands'
-import { thinkingTopic, toolActivityTitle } from '../../lib/toolActivity'
+import { toolActivityTitle } from '../../lib/toolActivity'
 import { useStore } from '../../store'
 import { DiffStat } from '../DiffView'
 import { Composer } from '../Composer'
@@ -13,7 +13,7 @@ import { FileIcon as FileTypeIcon } from '../ProjectFiles'
 import { cleanError } from '../Settings'
 import { Button, CopyButton, IconButton, Modal, SkillIcon } from '../ui'
 import { AppContextCard } from '../AppContextCard'
-import { ExploreGroup, RollingText, computerApp, isBrowsing, isCompactable, isExplore, isHiddenAgentMessage, PresentTool, ToolBlock, type TimelineContext } from './Tools'
+import { ExploreGroup, RollingText, SweepText, computerApp, isBrowsing, isCompactable, isExplore, isHiddenAgentMessage, PresentTool, ToolBlock, type TimelineContext } from './Tools'
 
 const CHIP_ICON = { skill: Package, file: FileText, chat: MessageCircle, browser: Globe, computer: Monitor, app: AppWindow, mcp: Plug, terminal: SquareTerminal, git: GitCommitHorizontal }
 
@@ -447,22 +447,62 @@ function Blocks({ blocks, ctx, running = false, stickyMessages = false }: { bloc
   )
 }
 
+/** One word for a running tool: Reading, Editing, Running. */
+function statusVerb(item: ToolItem): string {
+  if (item.tool === 'bash') return 'Running'
+  if (item.tool === 'agent') return 'Working'
+  if (item.tool === 'ask') return 'Asking'
+  if (item.tool === 'mcp') return 'Working'
+  const first = toolActivityTitle(item).match(/^([A-Za-z]+ing)(?=\s|$)/)?.[1]
+  return first ?? 'Working'
+}
+
 /** What the agent is doing right now, in a few words, for the collapsed status line. Null while it writes its reply. */
 function liveStatus(items: Item[], idle = 'Planning Next Moves'): string | null {
   for (let index = items.length - 1; index >= 0; index--) {
     const item = items[index]
-    if (item.kind === 'reasoning' && item.streaming) return thinkingTopic(item.text) ?? 'Thinking'
+    // The status line names only what the agent is doing, never the file, command or topic.
+    if (item.kind === 'reasoning' && item.streaming) return 'Thinking'
     if (item.kind === 'assistant' && item.streaming && item.text.trim()) return null
-    if (item.kind === 'tool' && (item.status === 'running' || item.status === 'pending')) {
-      const title = toolActivityTitle(item)
-      return item.tool === 'bash' ? `Running ${title.charAt(0).toLowerCase()}${title.slice(1)}` : title
-    }
+    if (item.kind === 'tool' && (item.status === 'running' || item.status === 'pending')) return statusVerb(item)
   }
   return idle
 }
 
+/** Fast steps flash by too quickly to read: each status stays up a little longer than it ran, the next ones queueing behind it. */
+const STATUS_HOLD_MS = 800
+const STATUS_QUEUE = 3
+
+function useHeldStatus(status: string | undefined, hold: boolean): string | undefined {
+  const [shown, setShown] = useState(status)
+  const queue = useRef<string[]>([])
+  const since = useRef(Date.now())
+  const timer = useRef<number | undefined>(undefined)
+  const advance = useCallback((): void => {
+    const next = queue.current.shift()
+    if (next === undefined) return
+    setShown(next)
+    since.current = Date.now()
+    timer.current = queue.current.length ? window.setTimeout(advance, STATUS_HOLD_MS) : undefined
+  }, [])
+  useEffect(() => {
+    if (!hold || status === undefined) return
+    const last = queue.current[queue.current.length - 1] ?? shown
+    if (status === last) return
+    queue.current = [...queue.current, status].slice(-STATUS_QUEUE)
+    if (timer.current === undefined) {
+      const wait = Math.max(0, STATUS_HOLD_MS - (Date.now() - since.current))
+      window.clearTimeout(timer.current)
+      timer.current = window.setTimeout(() => { timer.current = undefined; advance() }, wait)
+    }
+  }, [status, hold]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+  return hold ? (shown ?? status) : status
+}
+
 function WorkingIndicator({ since, status }: { since: number; status?: string }): ReactNode {
   const newUi = useStore((s) => s.settings.newUi)
+  const held = useHeldStatus(status, newUi)
   const [, tick] = useState(0)
   useEffect(() => {
     const timer = setInterval(() => tick((n) => n + 1), 1000)
@@ -472,7 +512,8 @@ function WorkingIndicator({ since, status }: { since: number; status?: string })
   return (
     <div className="flex h-7 items-center gap-2 overflow-hidden text-[13.8px] font-[450]">
       {/* Only the words that change roll up, the old ones out the top. */}
-      <span className="shimmer min-w-0 truncate"><RollingText text={status ?? (newUi ? 'Thinking' : 'Planning Next Moves')} /></span>
+      {/* New UI: the white shimmer keeps running while the words change in place, with no rolling and no gap in between. */}
+      <span className="shimmer min-w-0 truncate">{newUi ? <SweepText text={held ?? 'Thinking'} /> : <RollingText text={status ?? 'Planning Next Moves'} />}</span>
       {elapsed > 5000 && <span className="font-mono text-[11px] tabular-nums text-subtle">{formatDuration(elapsed)}</span>}
     </div>
   )

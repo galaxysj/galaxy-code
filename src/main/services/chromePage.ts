@@ -43,6 +43,8 @@ export class ChromePage {
   private shot: (Size & { viewport: Size }) | null = null
   private cursorContext: number | null = null
   private cursorPosition: Point | null = null
+  /** Set once the cursor is drawn, so a page that loads afterwards gets it back without waiting for the next action. */
+  private cursorShown = false
   private documentVersion = 0
   private answerDialogs = false
   private dialogReply: { accept: boolean; text?: string } | null = null
@@ -60,7 +62,10 @@ export class ChromePage {
 
   event(method: string, params: CdpParameters): void {
     if (method === 'Page.frameStartedLoading' && params.frameId === this.mainFrame) this.loading = true
-    if (method === 'Page.frameStoppedLoading' && params.frameId === this.mainFrame) this.loading = false
+    if (method === 'Page.frameStoppedLoading' && params.frameId === this.mainFrame) {
+      this.loading = false
+      if (this.cursorShown && this.cursorContext === null) void this.showCursor()
+    }
     if (method === 'Page.frameNavigated') {
       const frame = params.frame as Frame
       if (!frame.parentId) {
@@ -124,6 +129,7 @@ export class ChromePage {
   }
 
   private async updateCursor(update: CursorUpdate, signal?: AbortSignal): Promise<number> {
+    this.cursorShown = update.action !== 'remove' && update.action !== 'hide'
     try {
       if (this.cursorContext === null) {
         if (update.action === 'remove') return 0
@@ -149,7 +155,7 @@ export class ChromePage {
     }
   }
 
-  private showCursor(signal?: AbortSignal): Promise<number> {
+  showCursor(signal?: AbortSignal): Promise<number> {
     return this.updateCursor(this.cursorPosition ? { action: 'show', ...this.cursorPosition } : { action: 'center' }, signal)
   }
 
