@@ -407,6 +407,11 @@ function AddMenu({ onAdd }: { onAdd(): void }): ReactNode {
 /** Terminal color and cursor codes, removed before output goes to the model. */
 const ANSI = /\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07]*(?:\x07|\x1b\\)/g
 
+/** The Google Chrome app: shown as Chrome with its own icon, but handed to the agent as the browser tool's chrome target. */
+function isChromeApp(path: string): boolean {
+  return /\/Google Chrome\.app\/?$/.test(path)
+}
+
 /** Seeds the picker state from mentions a message was sent with. */
 function selectedFrom(mentions: PromptMentions | undefined): SelectedMention[] {
   if (!mentions?.chips) return []
@@ -415,6 +420,7 @@ function selectedFrom(mentions: PromptMentions | undefined): SelectedMention[] {
     if (chip.kind === 'browser') return [{ id, kind: 'browser', token: chip.token }]
     if (chip.kind === 'computer') return [{ id, kind: 'computer', token: chip.token }]
     if (chip.kind === 'app') {
+      if (mentions.chrome && chip.title && isChromeApp(chip.title)) return [{ id: `app:${chip.title}`, kind: 'app', token: chip.token, name: 'Chrome', path: chip.title, icon: chip.icon }]
       const entry = mentions.apps?.find(({ name }) => name === chip.label)
       return entry ? [{ id: `app:${entry.path}`, kind: 'app', token: chip.token, name: entry.name, path: entry.path, icon: chip.icon }] : []
     }
@@ -679,7 +685,9 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
           ...skills.map((skill) => ({ id: `skill:${skill.path}`, kind: 'skill' as const, name: skill.name, detail: skill.description || skill.scope, path: skill.path, displayName: skill.displayName, icon: skill.icon, color: skill.brandColor })),
           { id: 'browser', kind: 'browser' as const, name: 'Browser', detail: 'Use the in-app browser for this task.' },
           { id: 'computer', kind: 'computer' as const, name: 'Computer', detail: useStore.getState().settings.computerUse ? 'Work in other apps in the background.' : 'Turn this on in Settings > Computer Use.' },
-          ...mentionApps.map((entry) => ({ id: `app:${entry.path}`, kind: 'app' as const, name: entry.name, detail: entry.path, path: entry.path, icon: entry.icon })),
+          ...mentionApps.map((entry) => isChromeApp(entry.path)
+            ? { id: `app:${entry.path}`, kind: 'app' as const, name: 'Chrome', detail: 'Use Google Chrome through the browser tool.', path: entry.path, icon: entry.icon }
+            : { id: `app:${entry.path}`, kind: 'app' as const, name: entry.name, detail: entry.path, path: entry.path, icon: entry.icon }),
           ...(Object.keys(GIT_COMMANDS) as GitCommand[]).map((command) => ({ id: `git:${command}`, kind: 'git' as const, name: GIT_COMMANDS[command].label, detail: GIT_COMMANDS[command].detail, git: command })),
           ...mcp.filter((server) => server.state === 'ready').map((server) => ({ id: `mcp:${server.id}`, kind: 'mcp' as const, name: mcpServers.find((config) => config.id === server.id)?.name ?? server.id, detail: `${server.tools.length} tools`, server: server.id })),
           ...terminalTabs.map((tab) => ({ id: `terminal:${tab.id}`, kind: 'terminal' as const, name: tab.customTitle || tab.title, detail: tab.cwd, tabId: tab.id, cwd: tab.cwd })),
@@ -963,7 +971,9 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
       chats: mentionedChats,
       browser: selected.some((item) => item.kind === 'browser'),
       computer: selected.some((item) => item.kind === 'computer'),
-      apps: selected.flatMap((item) => item.kind === 'app' ? [{ name: item.name, path: item.path }] : []),
+      // Chrome is the browser tool's target, not an app for the Computer tool.
+      chrome: selected.some((item) => item.kind === 'app' && isChromeApp(item.path)),
+      apps: selected.flatMap((item) => item.kind === 'app' && !isChromeApp(item.path) ? [{ name: item.name, path: item.path }] : []),
       appContexts: attachments.flatMap(({ appContext }) => appContext?.tree ? [{ app: appContext.app, tree: appContext.tree }] : []),
       tools: selected.flatMap((item) => {
         if (item.kind !== 'mcp') return []

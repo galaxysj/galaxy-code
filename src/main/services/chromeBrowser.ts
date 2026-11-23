@@ -44,7 +44,7 @@ class ChromeBrowser {
   private readonly tabs = new Map<string, TargetInfo>()
   private readonly pages = new Map<string, ChromePage>()
   private readonly sessions = new Map<string, ChromePage>()
-  private cursorPage: ChromePage | null = null
+  private readonly attaching = new Map<string, Promise<ChromePage>>()
   private queue: Promise<unknown> = Promise.resolve()
   private stopped = false
 
@@ -58,19 +58,12 @@ class ChromeBrowser {
         signal?.removeEventListener('abort', cancel)
         if (signal?.aborted) return
         try {
-          resolve(await operation().finally(() => this.setCursorPage(null)))
+          resolve(await operation())
         } catch (err) {
           reject(err)
         }
       })
     })
-  }
-
-  private async setCursorPage(page: ChromePage | null): Promise<void> {
-    if (this.cursorPage === page) return
-    const previous = this.cursorPage
-    this.cursorPage = page
-    await previous?.removeCursor()
   }
 
   private async start(signal?: AbortSignal): Promise<ChromeCdp> {
@@ -102,7 +95,12 @@ class ChromeBrowser {
     }
     if (method === 'Target.targetCreated' || method === 'Target.targetInfoChanged') {
       const info = params.targetInfo as TargetInfo
-      if (info.type === 'page' && !info.subtype) this.tabs.set(info.targetId, info)
+      if (info.type === 'page' && !info.subtype) {
+        const isNew = !this.tabs.has(info.targetId)
+        this.tabs.set(info.targetId, info)
+        // A window or tab that opens while the agent works gets the cursor and glow too, whoever opened it.
+        if (isNew && method === 'Target.targetCreated' && this.connection?.alive) void this.attach(this.connection, info.targetId).then((page) => page.showCursor()).catch(() => {})
+      }
     } else if (method === 'Target.targetDestroyed') {
       const id = String(params.targetId)
       this.tabs.delete(id)
@@ -119,9 +117,18 @@ class ChromeBrowser {
     this.pages.delete(id)
   }
 
-  private async attach(connection: ChromeCdp, id: string): Promise<ChromePage> {
+  private attach(connection: ChromeCdp, id: string): Promise<ChromePage> {
     const attached = this.pages.get(id)
-    if (attached) return attached
+    if (attached) return Promise.resolve(attached)
+    // Opening a tab ourselves and the targetCreated event for it both attach; they share one attempt.
+    const pending = this.attaching.get(id)
+    if (pending) return pending
+    const attempt = this.attachNew(connection, id).finally(() => this.attaching.delete(id))
+    this.attaching.set(id, attempt)
+    return attempt
+  }
+
+  private async attachNew(connection: ChromeCdp, id: string): Promise<ChromePage> {
     const { sessionId } = await connection.send<{ sessionId: string }>('Target.attachToTarget', { targetId: id, flatten: true }, undefined, undefined, 5000)
     const page = new ChromePage(connection, sessionId)
     this.sessions.set(sessionId, page)
@@ -178,7 +185,6 @@ class ChromeBrowser {
     }
     selectTab(id)
     if (action.action === 'close') {
-      if (this.cursorPage === this.pages.get(id)) await this.setCursorPage(null)
       await connection.send('Target.closeTarget', { targetId: id }, undefined, signal)
       const deadline = Date.now() + 3000
       while (connection.alive && this.tabs.has(id) && Date.now() < deadline) await delay(100, undefined, { signal })
@@ -189,7 +195,6 @@ class ChromeBrowser {
 
     const page = await this.attach(connection, id)
     signal?.throwIfAborted()
-    await this.setCursorPage(page)
     const result = await page.act(url === undefined ? action : { ...action, action: 'navigate', url, background }, signal)
     const tabIndex = this.controllableTabs().findIndex((tab) => tab.targetId === id) + 1
     return {

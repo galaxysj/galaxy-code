@@ -473,6 +473,8 @@ export interface PromptMentions {
   files: { name: string; path: string }[]
   chats: { title: string; excerpt: string }[]
   browser: boolean
+  /** @Chrome was picked: work in Google Chrome through the Browser tool with browser "chrome". */
+  chrome?: boolean
   computer?: boolean
   /** Accessibility trees of the apps the user captured with App Context. */
   appContexts?: { app: string; tree: string }[]

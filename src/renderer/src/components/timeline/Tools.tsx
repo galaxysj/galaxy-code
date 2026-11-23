@@ -233,6 +233,23 @@ export function RollingText({ text, effect = 'roll' }: { text: string; effect?: 
   return text.split(/(\s+|,)/).map((part, index) => /^(\s+|,)?$/.test(part) ? <span key={index}>{part}</span> : effect === 'blur' ? <BlurWord key={index} value={part} animate={mounted.current} /> : <RollingWord key={index} value={part} animate={mounted.current} />)
 }
 
+/**
+ * A status line whose new text sweeps in letter by letter from the left, over the line's shimmer.
+ * The letters carry their own shimmer while they animate, since an opacity group drops out of the parent's.
+ */
+export function SweepText({ text }: { text: string }): ReactNode {
+  const [state, setState] = useState({ current: text, animating: false, step: 0 })
+  if (state.current !== text) setState({ current: text, animating: true, step: state.step + 1 })
+  const { animating, step } = state
+  useEffect(() => {
+    if (!animating) return
+    const timer = window.setTimeout(() => setState((now) => ({ ...now, animating: false })), 260 + Math.min(state.current.length, 40) * 22)
+    return () => window.clearTimeout(timer)
+  }, [animating, step]) // eslint-disable-line react-hooks/exhaustive-deps
+  if (!animating) return state.current
+  return <>{[...state.current].map((char, index) => <span key={`${step}:${index}`} className="sweep-in shimmer inline-block whitespace-pre" style={{ animationDelay: `${Math.min(index, 40) * 22}ms` }}>{char}</span>)}</>
+}
+
 /** A live summary whose counts roll in as they change. */
 function rollingSummary(summary: string): ReactNode {
   const space = summary.indexOf(' ')
