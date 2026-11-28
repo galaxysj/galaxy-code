@@ -30,6 +30,7 @@ import { accountStatuses, loginAccount } from './services/accounts'
 import { acpOptionsResult } from './engines/acp'
 import { installRegistryAgent, registryAgents, missingRegistryIcons } from './services/acpRegistry'
 import { browser } from './services/browser'
+import { chromeBrowser } from './services/chromeBrowser'
 import { computer } from './services/computer'
 import { terminals } from './services/terminal'
 import { copyProjectEntries, createProjectEntry, listProjectFiles, renameProjectEntry, searchProjectFiles, trashProjectEntry } from './services/projectFiles'
@@ -336,6 +337,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null, getWindows: (
     'chats.approve': (chatId: string, approvalId: string, decision: 'allow' | 'allow-session' | 'deny', note?: string) =>
       manager.approve(chatId, approvalId, decision, note),
     'chats.answer': (chatId: string, itemId: string, answers: Record<string, string> | null) => manager.answer(chatId, itemId, answers),
+    'chats.login': (chatId: string, itemId: string, values: string[] | null) => manager.login(chatId, itemId, Array.isArray(values) ? values.map(String) : null),
     'chats.unqueue': (chatId: string, messageId: string) => manager.unqueue(chatId, messageId),
     'chats.revert': (chatId: string, itemId: string, messageOnly?: boolean) => manager.revert(chatId, itemId, messageOnly === true),
     'chats.redo': (chatId: string) => manager.redo(chatId),
@@ -428,6 +430,10 @@ export function registerIpc(getWindow: () => BrowserWindow | null, getWindows: (
     'browser.pick': (id?: string) => browser.pick(id, requestWindow() ?? undefined),
     'browser.cancelPick': (id?: string) => browser.cancelPick(id, requestWindow() ?? undefined),
     'browser.clearData': (kind: BrowserDataKind) => browser.clearData(kind),
+    'browser.openChrome': () => chromeBrowser.open(),
+    'browser.chromeTabs': () => chromeBrowser.openTabs(),
+    'browser.focusChromeTab': (id: string) => chromeBrowser.focus(String(id)),
+    'browser.clearChromeData': () => chromeBrowser.clearProfile(),
     'computer.permissions': () => computer.permissions(),
     'computer.requestPermission': (kind: ComputerPermission) => computer.requestPermission(kind),
     'computer.searchApps': (query: string) => computer.searchApps(query),

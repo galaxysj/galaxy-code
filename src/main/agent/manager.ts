@@ -1,4 +1,4 @@
-import { accountEnabled, usesGalaxyTools, findModel, normalizeEffort, resolveModels } from '@shared/catalog'
+import { isAcpAutoSelected, accountEnabled, usesGalaxyTools, findModel, normalizeEffort, resolveModels } from '@shared/catalog'
 import {
   ACCOUNT_LABELS,
   ACP_ACCOUNTS,
@@ -31,6 +31,7 @@ import { CHATGPT_PREFIX } from '../services/chatgpt'
 import { changedFiles, removeCheckpoints, restoreFiles, snapshot } from '../services/checkpoints'
 import { createWorktree, gitInfo, mergeWorktree, removeWorktree, updateWorktree, worktreeStatus } from '../services/git'
 import { browser } from '../services/browser'
+import { chromeBrowser } from '../services/chromeBrowser'
 import { computer } from '../services/computer'
 import { terminals } from '../services/terminal'
 import { stopRevertedBackgroundProcesses } from '../tools/shell'
@@ -228,6 +229,10 @@ class ChatManager {
 
   answer(chatId: string, itemId: string, answers: Record<string, string> | null): void {
     this.sessions.get(chatId)?.resolveAnswer(itemId, answers)
+  }
+
+  login(chatId: string, itemId: string, values: string[] | null): void {
+    this.sessions.get(chatId)?.resolveLogin(itemId, values)
   }
 
   unqueue(chatId: string, messageId: string): void {
@@ -572,7 +577,7 @@ class ChatManager {
       }
 
       // Auto routing and Multitask run without Ultra, even if the chat has it saved.
-      const ultra = chat.ultra && !model.auto && store.settings.ultraMode !== false && mode !== 'multitask'
+      const ultra = chat.ultra && !model.auto && !isAcpAutoSelected(chat.acpOptions ?? [], chat.acpConfig ?? {}) && store.settings.ultraMode !== false && mode !== 'multitask'
       delete session.doc.engine.replay
       const turn: Turn = {
         text: [parent.text, replay, missed.length ? `<events_while_stopped>\nThese events fired while you were stopped:\n\n${missed.map((entry) => entry.text).join('\n\n')}\n</events_while_stopped>` : '', text].filter(Boolean).join('\n\n'),
@@ -606,10 +611,12 @@ class ChatManager {
       if (!background) await team?.wait()
       browser.finishRun(session.id)
       computer.finishRun(session.id)
+      // Subagents left running keep Chrome's cursor and glow until they finish.
+      if (!background) chromeBrowser.finishRun(session.id)
       if (background) {
         session.background.add(team!)
         if (controller.signal.aborted && events.length === 0) this.holdReports(session, team!)
-        void team!.wait().then(() => { session.background.delete(team!); team!.close() })
+        void team!.wait().then(() => { session.background.delete(team!); team!.close(); if (!session.controller && session.background.size === 0) chromeBrowser.finishRun(session.id) })
       }
       else team?.close()
       session.team = null

@@ -3,10 +3,11 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { dialog, nativeImage, session, WebContentsView, type BrowserWindow, type WebContents } from 'electron'
 import type { Rect } from '@shared/api'
-import type { BrowserDataKind, BrowserPick, BrowserSearchEngine, BrowserState } from '@shared/types'
+import type { ToolMeta, BrowserDataKind, BrowserPick, BrowserSearchEngine, BrowserState } from '@shared/types'
 import { store } from '../store'
 import { errorMessage, newId, sleep, truncateEnd } from '../util'
 import { formatPageSnapshot, keyEvent, locateScript, SNAPSHOT_SCRIPT, type PageSnapshot } from './browserPage'
+import { clearLoginScript, describeLoginScript, fillLoginScript, loginReadyScript, submitLoginScript, type LoginPageField, type LoginRequest } from './browserLogin'
 import { agentCursorScript, type CursorUpdate } from './browserCursor'
 
 export interface BrowserAction {
@@ -188,7 +189,7 @@ const PICK_SCRIPT = `new Promise((resolve) => {
 })`
 const PARTITION = 'persist:galaxy-browser'
 
-const SEARCH_URLS: Record<BrowserSearchEngine, string> = {
+export const SEARCH_URLS: Record<BrowserSearchEngine, string> = {
   duckduckgo: 'https://duckduckgo.com/?q=',
   google: 'https://www.google.com/search?q=',
   bing: 'https://www.bing.com/search?q=',
@@ -222,6 +223,10 @@ class BrowserService {
   /** Called with the cursor on its target, just before a click, drag or scroll reaches the page. */
   beforeInput: ((kind: string) => Promise<void>) | null = null
   private consoleLog: string[] = []
+  /** Counts page loads. */
+  private documents = 0
+  /** Set after a sign-in that stayed on its page, whose scripts may still hold what was typed. Ends with the next load. */
+  private sealed = false
   private favicon = ''
   private failure: LoadFailure | null = null
   private dialogLog: string[] = []
@@ -277,6 +282,10 @@ class BrowserService {
       this.favicon = ''
       this.faviconVersion++
       this.emit()
+    })
+    wc.on('did-navigate', () => {
+      this.documents++
+      this.sealed = false
     })
     wc.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
       // A superseded or redirected load reports ERR_ABORTED; the page still arrives.
@@ -702,6 +711,62 @@ class BrowserService {
     return { mime: 'image/jpeg', base64: jpeg.toString('base64') }
   }
 
+  private isolated<T>(code: string): Promise<T> {
+    return withTimeout(this.wc.executeJavaScriptInIsolatedWorld(1002, [{ code }]) as Promise<T>, 10000, 'The page did not answer.')
+  }
+
+  /** Has the user fill the page's sign-in form. The result says what happened, never what was typed. */
+  async signIn(request: LoginRequest, ask: (login: NonNullable<ToolMeta['login']>) => Promise<string[] | null>, signal?: AbortSignal): Promise<BrowserResult> {
+    this.ensureView()
+    this.setAgentActive(true)
+    const wc = this.wc
+    const address = wc.getURL()
+    const page = URL.parse(address)
+    const local = !!page && /^(localhost|.*\.localhost|127\.0\.0\.1|\[::1\])$/i.test(page.hostname)
+    if (!page || (page.protocol !== 'https:' && !(page.protocol === 'http:' && local))) throw new Error('Sign-in needs an https page, or a page on this computer.')
+    const found = await this.isolated<{ error?: string; fields: LoginPageField[]; button: string | null }>(describeLoginScript(request))
+    if (found.error) throw new Error(found.error)
+    const values = await ask({ origin: page.origin, fields: found.fields.map((field, index) => ({ label: request.fields[index].label, type: field.type })) })
+    signal?.throwIfAborted()
+    if (!values || values.length !== found.fields.length) return { text: 'The user did not sign in. Ask them how to continue.' }
+    try {
+      // A fresh load drops any script put into the page before the user typed.
+      await withTimeout(wc.loadURL(address), 30000, 'The page did not reload.', signal).catch(() => {})
+      await this.settle(signal)
+      const deadline = Date.now() + 10000
+      while (!(await this.isolated<boolean>(loginReadyScript(found.fields, found.button)))) {
+        if (Date.now() > deadline) throw new Error('missing')
+        await sleep(200, signal)
+      }
+      if (URL.parse(wc.getURL())?.origin !== page.origin) throw new Error('moved')
+    } catch {
+      signal?.throwIfAborted()
+      return { text: 'The sign-in form was not there after reloading the page, so nothing was filled in. Take a snapshot and try again.' }
+    }
+    const before = this.documents
+    let failed = false
+    try {
+      await this.isolated(fillLoginScript(found.fields, values))
+      await this.isolated(submitLoginScript(found.fields, found.button))
+      await sleep(600, signal)
+      await this.settle(signal)
+      await sleep(900, signal)
+    } catch {
+      // The error may quote the script, which holds what was typed, so it goes no further.
+      failed = true
+    } finally {
+      values.fill('')
+      const cleared = await this.isolated(clearLoginScript(found.fields)).then(() => true, () => false)
+      this.sealed = !cleared || this.documents === before
+      this.consoleLog = []
+      this.dialogLog = []
+      this.dialogReply = null
+    }
+    signal?.throwIfAborted()
+    const now = URL.parse(wc.getURL())
+    return { text: `${failed ? 'The sign-in could not be completed.' : 'The user filled in the sign-in form and it was submitted.'} The page is now ${now ? now.origin + now.pathname : 'unknown'}. Take a snapshot to see whether it worked.${this.sealed ? ' evaluate and console are off for this tab until it loads another page.' : ''}` }
+  }
+
   async act(action: BrowserAction, signal?: AbortSignal): Promise<BrowserResult> {
     // No step may spin forever: a page that never answers fails the step instead.
     const limit = action.action === 'wait' ? 40000 : 60000
@@ -792,6 +857,7 @@ class BrowserService {
         return { text: `Screenshot of ${wc.getURL()}, ${this.shot?.width}x${this.shot?.height} pixels. Use x and y in these pixels.`, image }
       }
       case 'evaluate': {
+        if (this.sealed) throw new Error('evaluate is off for this tab after a sign-in. It works again once the tab loads another page.')
         if (!action.script) throw new Error('`script` is required')
         const value = await wc.executeJavaScript(
           `(async () => { const __r = await (async () => { ${/\breturn\b/.test(action.script) ? action.script : `return (${action.script.replace(/;\s*$/, '')})`} })(); try { return JSON.stringify(__r, null, 2) ?? String(__r); } catch { return String(__r); } })()`,
@@ -829,6 +895,7 @@ class BrowserService {
         return { text: `The next dialog will be ${action.accept === false ? 'dismissed' : 'accepted'}${action.text !== undefined ? ` with ${JSON.stringify(action.text)}` : ''}.` }
       }
       case 'console':
+        if (this.sealed) return { text: 'Console messages are off for this tab after a sign-in, until it loads another page.' }
         return { text: this.consoleLog.length ? this.consoleLog.slice(-60).join('\n') : 'No console messages.' }
       default:
         throw new Error(`Unknown browser action: ${String((action as BrowserAction).action)}`)
@@ -844,6 +911,8 @@ class BrowserTabs {
   private order = new Map<number, string[]>()
   private titles: Record<string, string> = {}
   private agentOwners = new Map<string, Set<string>>()
+  /** While the user signs in, no agent may act in the built-in browser. */
+  private signingIn = false
   private listeners = new Set<(state: BrowserState, tabId: string) => void>()
   windowForChat: (chatId: string) => BrowserWindow | null = () => null
   registerTab: (chatId: string, tabId: string, background: boolean) => void = () => {}
@@ -995,7 +1064,28 @@ class BrowserTabs {
     }
   }
 
+  async signIn(chatId: string, tabIndex: number | undefined, request: LoginRequest, ask: Parameters<BrowserService['signIn']>[1], signal?: AbortSignal): Promise<BrowserResult> {
+    if (this.signingIn) throw new Error('Another sign-in is waiting for the user.')
+    const window = this.windowFor(undefined, this.windowForChat(chatId) ?? undefined)
+    const id = tabIndex === undefined ? this.currentTab(window) : this.tabIds(window)[tabIndex - 1]
+    if (!id) throw new Error(`No browser tab at index ${tabIndex}. Use ListTabs to find it.`)
+    const tab = this.get(id, window)
+    const owners = this.agentOwners.get(id) ?? new Set<string>()
+    owners.add(chatId)
+    this.agentOwners.set(id, owners)
+    // The user is asked to sign in to this page, so it is shown.
+    this.registerTab(chatId, id, false)
+    this.signingIn = true
+    try {
+      const result = await tab.signIn(request, ask, signal)
+      return { ...result, tabId: id, tabIndex: this.tabIds(window).indexOf(id) + 1 }
+    } finally {
+      this.signingIn = false
+    }
+  }
+
   async act(chatId: string, action: BrowserAction, signal?: AbortSignal): Promise<BrowserResult> {
+    if (this.signingIn) throw new Error('The user is signing in. The built-in browser is unavailable to agents until they finish.')
     if (action.action === 'create') {
       action = { ...action, action: 'navigate', url: action.url || 'about:blank', tabIndex: undefined, background: action.background ?? false }
     }

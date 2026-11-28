@@ -51,7 +51,7 @@ export class ChromePage {
   private readonly dialogs: string[] = []
   private readonly consoleLog: string[] = []
 
-  constructor(private readonly connection: ChromeCdp, readonly sessionId: string) {}
+  constructor(private readonly connection: ChromeCdp, readonly sessionId: string, private readonly agentWorking: () => boolean) {}
 
   async initialize(): Promise<void> {
     await this.send('Page.enable')
@@ -129,6 +129,8 @@ export class ChromePage {
   }
 
   private async updateCursor(update: CursorUpdate, signal?: AbortSignal): Promise<number> {
+    // The cursor and glow mean an agent is at work, so nothing draws them between runs.
+    if (update.action !== 'remove' && !this.agentWorking()) return 0
     this.cursorShown = update.action !== 'remove' && update.action !== 'hide'
     try {
       if (this.cursorContext === null) {
@@ -153,6 +155,11 @@ export class ChromePage {
       // Page navigation and tab closure can invalidate the world while the effect is drawn.
       return 0
     }
+  }
+
+  /** The address of the page's icon: the one it names, else the site's favicon.ico. */
+  iconUrl(): Promise<string> {
+    return this.evaluate(`document.querySelector('link[rel~="icon"]')?.href || (location.protocol.startsWith('http') ? location.origin + '/favicon.ico' : '')`)
   }
 
   showCursor(signal?: AbortSignal): Promise<number> {

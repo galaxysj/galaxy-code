@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react'
 import { create } from 'zustand'
 import { artifactTitle } from '@shared/artifacts'
-import { AUTO_MODEL, availableSubscriptions, defaultModel, findModel, needsCredits, normalizeEffort, resolveImageModels, resolveModels } from '@shared/catalog'
+import { isAcpAutoSelected, AUTO_MODEL, availableSubscriptions, defaultModel, findModel, needsCredits, normalizeEffort, resolveImageModels, resolveModels } from '@shared/catalog'
 import {
   acpAgentFor,
   applyAcpAgents,
@@ -805,6 +805,8 @@ export const useStore = create<State>((set, get) => {
           chats: { ...state.chats, [chat.id]: chat },
           items: { ...state.items, [chat.id]: [] },
           activeChatId: chat.id,
+          // A new chat starts with its overview card showing.
+          overviewOpen: true,
           composerText: { ...state.composerText, new: '' },
           composerAttachments: { ...state.composerAttachments, new: [] },
           composerComments: { ...state.composerComments, new: [] },
@@ -1088,7 +1090,7 @@ export function useRunConfig(): {
     model,
     subscription,
     effort: model ? normalizeEffort(model, source.effort) : null,
-    ultra: !!model && !model.auto && settings.ultraMode !== false && source.ultra,
+    ultra: !!model && !model.auto && !(agentId && isAcpAutoSelected(live ?? probe?.options ?? [], source.acpConfig ?? {})) && settings.ultraMode !== false && source.ultra,
     fast: !!model?.fastMode && source.fast,
     ultrafast: !!model?.ultrafastMode && source.fast && source.ultrafast === true,
     context: model && source.context && model.contextOptions?.includes(source.context) ? source.context : model?.contextWindow ?? null,

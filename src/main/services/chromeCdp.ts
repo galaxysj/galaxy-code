@@ -24,6 +24,8 @@ export class ChromeCdp {
   private buffer = ''
   private nextId = 0
   private failure: Error | null = null
+  /** Resolves once the Chrome process is gone and has let go of its profile. */
+  readonly exited: Promise<void>
 
   onEvent: (method: string, params: CdpParameters, sessionId?: string) => void = () => {}
 
@@ -35,6 +37,7 @@ export class ChromeCdp {
       '--no-startup-window',
       `--user-data-dir=${profile}`
     ], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] })
+    this.exited = new Promise((resolve) => this.child.once('close', () => resolve()))
     this.input = this.child.stdio[3] as Writable
     const output = this.child.stdio[4] as Readable
     output.on('data', (chunk: Buffer) => this.receive(this.decoder.write(chunk)))

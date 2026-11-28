@@ -61,6 +61,7 @@ const api: GalaxyApi = {
     markRead: call('chats.markRead'),
     approve: call('chats.approve'),
     answer: call('chats.answer'),
+    login: call('chats.login'),
     unqueue: call('chats.unqueue'),
     revert: call('chats.revert'),
     redo: call('chats.redo'),
@@ -115,6 +116,10 @@ const api: GalaxyApi = {
     state: call('browser.state'),
     frame: call('browser.frame'),
     clearData: call('browser.clearData'),
+    openChrome: call('browser.openChrome'),
+    chromeTabs: call('browser.chromeTabs'),
+    focusChromeTab: call('browser.focusChromeTab'),
+    clearChromeData: call('browser.clearChromeData'),
     pick: call('browser.pick'),
     cancelPick: call('browser.cancelPick')
   },

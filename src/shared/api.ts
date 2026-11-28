@@ -115,6 +115,8 @@ export interface GalaxyApi {
     ): Promise<Chat>
     remove(chatId: string): Promise<void>
     markRead(chatId: string): Promise<void>
+    /** Sends what the user typed into a sign-in form to the page; null cancels. */
+    login(chatId: string, itemId: string, values: string[] | null): Promise<void>
     approve(chatId: string, approvalId: string, decision: 'allow' | 'allow-session' | 'deny', note?: string): Promise<void>
     answer(chatId: string, itemId: string, answers: Record<string, string> | null): Promise<void>
     unqueue(chatId: string, messageId: string): Promise<void>
@@ -190,6 +192,13 @@ export interface GalaxyApi {
     /** A JPEG data URL of the page as it looks now, or null before it has painted. */
     frame(tabId?: string): Promise<string | null>
     clearData(kind: BrowserDataKind): Promise<void>
+    /** Opens a window of the separate Google Chrome profile agents use. */
+    openChrome(): Promise<void>
+    /** The tabs open in that Chrome; empty while it is closed. */
+    chromeTabs(): Promise<{ id: string; title: string; url: string; favicon: string }[]>
+    focusChromeTab(id: string): Promise<void>
+    /** Closes that Chrome and deletes its profile. */
+    clearChromeData(): Promise<void>
     /** Comment mode: waits while the user clicks an element or drags a rectangle on the page. Null when cancelled. */
     pick(tabId?: string): Promise<BrowserPick | null>
     cancelPick(tabId?: string): Promise<void>

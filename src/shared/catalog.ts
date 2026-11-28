@@ -1,6 +1,6 @@
 import { AcpAgents } from './acp-registry'
 import { AgentModel, AutoTiers, ImageModel, type AgentModelSpec, type Effort } from './models'
-import { ACP_ACCOUNTS, SUBSCRIPTION_ACCOUNT, SUBSCRIPTIONS, type AccountId, type AccountStatus, type AutoRouterSettings, type CustomModel, type ResolvedImageModel, type ResolvedModel, type SecretState, type Settings, type Subscription } from './types'
+import { ACP_ACCOUNTS, SUBSCRIPTION_ACCOUNT, SUBSCRIPTIONS, type AccountId, type AccountStatus, type AcpConfigOption, type AutoRouterSettings, type CustomModel, type ResolvedImageModel, type ResolvedModel, type SecretState, type Settings, type Subscription } from './types'
 
 const EFFORT_ORDER: Effort[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
 
@@ -65,6 +65,19 @@ export function hasModelKey(secrets: SecretState, settings: Pick<Settings, 'disa
   if (parseCustomModel(modelId)) return true
   const provider = byokProvider(modelId)
   return secrets.openRouterKey || (!!provider && !!secrets.providerKeys[provider.id] && !settings.disabledProviders.includes(provider.id))
+}
+
+/** Whether an ACP agent's model is its own Auto, going by the display name, with or without a provider prefix. */
+export function isAcpAutoName(name: string): boolean {
+  return /(?:^|\/)\s*auto\s*(?:\([^()]*\))?\s*$/i.test(name)
+}
+
+/** Whether the model picked in an ACP session, from the options the agent reports, is its Auto. */
+export function isAcpAutoSelected(options: AcpConfigOption[], values: Record<string, string>): boolean {
+  const option = options.find((entry) => entry.category === 'model')
+  const value = option && (values[option.id] ?? option.currentValue)
+  const choice = option?.options.find((entry) => entry.value === value)
+  return !!choice && isAcpAutoName(choice.name)
 }
 
 /** Whether a model id is Auto itself or a model marked Free in models.ts. Both run without credits and count toward the Auto usage. */

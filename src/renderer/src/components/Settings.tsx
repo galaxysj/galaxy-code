@@ -2061,6 +2061,24 @@ function BrowserSection(): ReactNode {
   const notify = useStore((s) => s.notify)
   const [clearing, setClearing] = useState<BrowserDataKind | null>(null)
   const [confirming, setConfirming] = useState(false)
+  const [chromeBusy, setChromeBusy] = useState<'open' | 'clear' | null>(null)
+  const [confirmingChrome, setConfirmingChrome] = useState(false)
+
+  const runChrome = async (task: 'open' | 'clear'): Promise<void> => {
+    setConfirmingChrome(false)
+    setChromeBusy(task)
+    try {
+      if (task === 'open') await window.galaxy.browser.openChrome()
+      else {
+        await window.galaxy.browser.clearChromeData()
+        notify('Chrome profile data cleared')
+      }
+    } catch (err) {
+      notify(cleanError(err), 'error')
+    } finally {
+      setChromeBusy(null)
+    }
+  }
 
   const clear = async (kind: BrowserDataKind): Promise<void> => {
     setConfirming(false)
@@ -2119,11 +2137,28 @@ function BrowserSection(): ReactNode {
       </Section>
       <Section title="Agents" description="What agents can do in the browser.">
         <Card>
-          <RowItem label="Browser control" hint="Let agents open pages, click and type in the embedded browser or a separate Chrome profile.">
+          <RowItem label="Browser control" hint="Let agents open pages, click and type in the built-in browser and Google Chrome.">
             <Switch checked={settings.browserAgentControl} onChange={(browserAgentControl) => void update({ browserAgentControl })} label="Browser control" />
           </RowItem>
           <RowItem label="Save screenshots" hint="After each browser action, keep a PNG with the cursor and glow in the chat's artifacts folder.">
             <Switch checked={settings.saveBrowserScreenshots !== false} onChange={(saveBrowserScreenshots) => void update({ saveBrowserScreenshots })} label="Save screenshots" />
+          </RowItem>
+        </Card>
+      </Section>
+      <Section title="Google Chrome" description="Agents use a separate Chrome profile. Your own tabs, bookmarks and sign-ins are not in it.">
+        <Card>
+          <RowItem label="Chrome control" hint={settings.browserAgentControl ? 'Let agents work in Google Chrome when you ask or pick @Chrome.' : 'Turn on Browser control to use this.'}>
+            <Switch checked={settings.browserAgentControl && settings.browserChromeControl} disabled={!settings.browserAgentControl} onChange={(browserChromeControl) => void update({ browserChromeControl })} label="Chrome control" />
+          </RowItem>
+          <RowItem label="Agent profile" hint="Open it to sign in to sites before a task. Sign-ins stay for later tasks.">
+            <Button size="sm" disabled={chromeBusy !== null} onClick={() => void runChrome('open')}>
+              {chromeBusy === 'open' ? <Spinner size={12} /> : 'Open Chrome'}
+            </Button>
+          </RowItem>
+          <RowItem label="Profile data" hint="Closes the agent's Chrome and removes its sign-ins, history and site data.">
+            <Button size="sm" variant="danger" disabled={chromeBusy !== null} onClick={() => setConfirmingChrome(true)}>
+              {chromeBusy === 'clear' ? <Spinner size={12} /> : 'Clear'}
+            </Button>
           </RowItem>
         </Card>
       </Section>
@@ -2141,6 +2176,18 @@ function BrowserSection(): ReactNode {
           </RowItem>
         </Card>
       </Section>
+      {confirmingChrome && (
+        <Modal onClose={() => setConfirmingChrome(false)} className="w-[400px] max-w-full p-5">
+          <div role="dialog" aria-label="Clear Chrome profile data">
+            <div className="text-[14px] font-semibold text-fg">Clear Chrome profile data?</div>
+            <div className="mt-1.5 text-[12.5px] leading-relaxed text-muted">This closes the agent's Chrome, stopping any task that is using it, and deletes its sign-ins, history and site data. Your own Chrome profile is not affected.</div>
+            <div className="mt-5 flex justify-end gap-2">
+              <Button size="sm" onClick={() => setConfirmingChrome(false)}>Cancel</Button>
+              <Button variant="danger" size="sm" autoFocus onClick={() => void runChrome('clear')}>Clear</Button>
+            </div>
+          </div>
+        </Modal>
+      )}
       {confirming && (
         <Modal onClose={() => setConfirming(false)} className="w-[400px] max-w-full p-5">
           <div role="dialog" aria-label="Clear cookies and site data">
