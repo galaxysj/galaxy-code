@@ -1,10 +1,10 @@
 import { AppWindow, ArrowDown, ChevronRight, CircleAlert, CircleStop, Clock, File as FileIcon, FileText, GitCommitHorizontal, Globe, Info, MessageCircle, MessageSquareText, Monitor, Package, Plug, Redo2, SquareTerminal, Undo2 } from 'lucide-react'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { AssistantItem, Chat, FileDiff, Item, MentionChip, NoticeItem, ReasoningItem, ToolItem, TurnItem, UserItem } from '@shared/types'
-import { basename, cn, formatBytes, formatDuration, plural } from '../../lib/utils'
+import { basename, cn, formatBytes, formatDuration, plural, relativeTo } from '../../lib/utils'
 import { COMMENTS_MARKER } from '../../lib/comments'
 import { GIT_COMMAND_ICON, gitCommandFor } from '../../lib/gitCommands'
-import { toolActivityTitle } from '../../lib/toolActivity'
+import { isTerminalRead, isToolOutputRead, readPath, toolActivityTitle } from '../../lib/toolActivity'
 import { useStore } from '../../store'
 import { DiffStat } from '../DiffView'
 import { Composer } from '../Composer'
@@ -447,24 +447,24 @@ function Blocks({ blocks, ctx, running = false, stickyMessages = false }: { bloc
   )
 }
 
-/** One word for a running tool: Reading, Editing, Running. */
-function statusVerb(item: ToolItem): string {
-  if (item.tool === 'bash') return 'Running'
-  if (item.tool === 'agent') return 'Working'
-  if (item.tool === 'ask') return 'Asking'
-  if (item.tool === 'mcp') return 'Working'
-  const first = toolActivityTitle(item).match(/^([A-Za-z]+ing)(?=\s|$)/)?.[1]
-  return first ?? 'Working'
+/** A running tool as the status line words it: the verb and what it works on, such as "Reading src/app.tsx". */
+function statusTitle(item: ToolItem, root: string | null, home: string): string {
+  if (item.tool === 'read') {
+    const path = readPath(item)
+    if (path && !isTerminalRead(item) && !isToolOutputRead(item)) return `Reading ${relativeTo(root, path, home)}`
+  }
+  const title = toolActivityTitle(item)
+  return item.tool === 'bash' ? `Running ${title.charAt(0).toLowerCase()}${title.slice(1)}` : title
 }
 
 /** What the agent is doing right now, in a few words, for the collapsed status line. Null while it writes its reply. */
-function liveStatus(items: Item[], idle = 'Planning Next Moves'): string | null {
+function liveStatus(items: Item[], root: string | null, home: string, idle = 'Planning Next Moves'): string | null {
   for (let index = items.length - 1; index >= 0; index--) {
     const item = items[index]
-    // The status line names only what the agent is doing, never the file, command or topic.
+    // Thinking stays one word; a tool names what it works on.
     if (item.kind === 'reasoning' && item.streaming) return 'Thinking'
     if (item.kind === 'assistant' && item.streaming && item.text.trim()) return null
-    if (item.kind === 'tool' && (item.status === 'running' || item.status === 'pending')) return statusVerb(item)
+    if (item.kind === 'tool' && (item.status === 'running' || item.status === 'pending')) return statusTitle(item, root, home)
   }
   return idle
 }
@@ -558,6 +558,7 @@ export function Timeline({ chat, items, root }: TimelineProps): ReactNode {
   const [atBottom, setAtBottom] = useState(true)
   const compact = useStore((s) => s.settings.toolDensity === 'compact')
   const fold = useStore((s) => s.settings.foldWork !== false)
+  const homeDir = useStore((s) => s.homeDir)
   const newUi = useStore((s) => s.settings.newUi)
   const expand = useStore((s) => s.settings.expandToolCalls !== false)
 
@@ -613,7 +614,7 @@ export function Timeline({ chat, items, root }: TimelineProps): ReactNode {
 
   const lastUser = [...top].reverse().find((i) => i.kind === 'user')
   const hasActivity = top.slice(lastUser ? top.indexOf(lastUser) + 1 : 0).some(hasLiveActivity)
-  const status = chat.compacting ? 'Compacting context' : liveStatus(top.slice(lastUser ? top.indexOf(lastUser) + 1 : 0), newUi ? 'Thinking' : 'Planning Next Moves')
+  const status = chat.compacting ? 'Compacting context' : liveStatus(top.slice(lastUser ? top.indexOf(lastUser) + 1 : 0), root, homeDir, newUi ? 'Thinking' : 'Planning Next Moves')
 
   return (
     <div className="relative min-h-0 flex-1">
