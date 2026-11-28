@@ -262,8 +262,11 @@ export function App(): ReactNode {
       {appError && <ErrorDialog title="Error" message={appError} onClose={() => useStore.setState({ appError: null })} onFix={() => fixWithAgent(appError, () => useStore.setState({ appError: null }))} />}
       {attachmentPreview && <AttachmentPreview key={attachmentPreview.id} file={attachmentPreview} />}
       {/* The browser is a native view above the page, so the picture keeps to the left of the side panel. */}
-      <ComputerPip inset={panelSpace} />
-      {chat && overviewOpen && <OverviewCard chat={chat} right={panelSpace + 14} docked={overviewDocked} />}
+      {/* Settings is a page of its own, so nothing that floats over the app shows on it. */}
+      <div className={settingsOpen ? 'hidden' : 'contents'}>
+        <ComputerPip inset={panelSpace} />
+      </div>
+      {chat && overviewOpen && !settingsOpen && <OverviewCard chat={chat} right={panelSpace + 14} docked={overviewDocked} />}
       {toast && (
         <div
           key={toast.id}

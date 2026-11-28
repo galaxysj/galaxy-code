@@ -1,5 +1,5 @@
 import { Check, ChevronDown, ChevronLeft, ChevronRight, RotateCcw, Search, Settings2, Sparkles, Zap } from 'lucide-react'
-import { AUTO_MODEL, autoPickerStops, needsCredits, PREMIUM_MODEL, type ProviderId } from '@shared/catalog'
+import { AUTO_MODEL, autoPickerStops, isAcpAutoName, needsCredits, PREMIUM_MODEL, type ProviderId } from '@shared/catalog'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { AcpLibrary } from '@shared/acp-registry'
 import { EFFORT_LABELS, type AcpConfigOption, type Effort, type ResolvedModel, type Subscription } from '@shared/types'
@@ -43,7 +43,8 @@ function EffortSlider({ model, effort, onChange }: EffortSliderProps): ReactNode
 
 /** The stop Auto is on, shown after its name like an effort: Free, Cost, Balanced and so on. */
 function autoTier(model: ResolvedModel | null): string {
-  if (!model?.auto) return ''
+  // An ACP agent's Auto has no stops.
+  if (!model?.auto || model.key.startsWith('acp:')) return ''
   return model.key === AUTO_MODEL.key ? 'Free' : model.key === PREMIUM_MODEL.key ? 'Balanced' : model.name
 }
 
@@ -268,6 +269,9 @@ function ModelList({ models, acp, current, subscription, onPick, onBack, onClose
   const hasKey = useStore((s) => s.secrets.openRouterKey || s.settings.customProviders.length > 0 || Object.keys(s.secrets.providerKeys).some((id) => !s.settings.disabledProviders.includes(id as ProviderId)))
   const [query, setQuery] = useState('')
 
+  // Galaxy's Auto, or the Auto an ACP agent lists among its own models.
+  const autoKey = acp ? models.find((m) => m.auto)?.key : subscription === 'Default' ? AUTO_MODEL.key : undefined
+
   const groups = useMemo(() => {
     const needle = query.trim().toLowerCase()
     const visible = models.filter((m) => m.enabled && !m.auto && !isLocked(m) && m.subscription === subscription && (!needle || m.name.toLowerCase().includes(needle) || m.id.toLowerCase().includes(needle)))
@@ -294,10 +298,10 @@ function ModelList({ models, acp, current, subscription, onPick, onBack, onClose
       </div>
       <div className="max-h-[300px] overflow-y-auto p-1">
         {note && <p className="px-2 pb-2 pt-1 text-[11.5px] leading-snug text-subtle">{CREDIT_LOCK_NOTE}</p>}
-        {subscription === 'Default' && !query.trim() && (
+        {autoKey && !query.trim() && (
           <button
             type="button"
-            onClick={() => onPick(AUTO_MODEL.key)}
+            onClick={() => onPick(autoKey)}
             className={cn('mb-1 flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[12px] transition-colors hover:bg-hover', current?.auto ? 'text-fg' : 'text-muted')}
           >
             <Sparkles size={12} className="shrink-0 text-subtle" />
@@ -425,8 +429,9 @@ function usePickerSource(): ReturnType<typeof useRunConfig> & {
     if (level && !efforts.has(level)) efforts.set(level, choice.value)
   }
   const effort = effortOption ? ([...efforts].find(([, value]) => value === valueOf(effortOption))?.[0] ?? null) : null
-  const asModel = (id: string, name: string): ResolvedModel => ({
+  const asModel = (id: string, name: string, description?: string): ResolvedModel => ({
     ...model,
+    ...(modelOption && isAcpAutoName(name) ? { auto: true, description: description || 'Selects the best model for each request.' } : {}),
     key: `acp:${id}`,
     id,
     name,
@@ -441,7 +446,7 @@ function usePickerSource(): ReturnType<typeof useRunConfig> & {
   const choices = (modelOption?.options ?? []).filter((choice, index, all) => all.findIndex((other) => other.value === choice.value) === index)
   const shortCounts = new Map<string, number>()
   for (const choice of choices) shortCounts.set(shortModelName(choice.name), (shortCounts.get(shortModelName(choice.name)) ?? 0) + 1)
-  const models = modelOption ? choices.map((choice) => asModel(choice.value, shortCounts.get(shortModelName(choice.name))! > 1 ? choice.name : shortModelName(choice.name))) : [asModel(model.id, model.name)]
+  const models = modelOption ? choices.map((choice) => asModel(choice.value, shortCounts.get(shortModelName(choice.name))! > 1 ? choice.name : shortModelName(choice.name), choice.description)) : [asModel(model.id, model.name)]
   const current = models.find((entry) => entry.id === (modelOption ? valueOf(modelOption) : model.id)) ?? models[0]
   return {
     ...config,
@@ -511,7 +516,8 @@ function ListPicker({ noUltra }: { noUltra: boolean }): ReactNode {
   const label = auto ? autoTier(model) : !model ? '' : optionSummary(model, { effort, fast, ultrafast, context })
   // With Auto on there is no search box, so a search left from before must not keep the list open.
   const needle = auto ? '' : query.trim().toLowerCase()
-  const showAuto = subscription === 'Default' && !needle
+  const autoKey = config.acp ? models.find((m) => m.auto)?.key : subscription === 'Default' ? AUTO_MODEL.key : undefined
+  const showAuto = !!autoKey && !needle
   const showUltra = !!model && !auto && !noUltra
   const { locked, note, isLocked } = useCreditLock()
   const visible = models.filter((m) => m.enabled && !m.auto && !isLocked(m) && m.subscription === subscription && (!needle || m.name.toLowerCase().includes(needle) || m.id.toLowerCase().includes(needle)))
@@ -554,14 +560,14 @@ function ListPicker({ noUltra }: { noUltra: boolean }): ReactNode {
               {showAuto && (
                 <div className="flex h-8 items-center justify-between">
                   <span>Auto</span>
-                  <Switch checked={auto} onChange={(on) => config.pick(on ? AUTO_MODEL.key : ((visible.find((m) => m.key === lastManualKey) ?? visible[0])?.key ?? AUTO_MODEL.key))} label="Auto" />
+                  <Switch checked={auto} onChange={(on) => config.pick(on ? autoKey! : ((visible.find((m) => m.key === lastManualKey) ?? visible[0])?.key ?? autoKey!))} label="Auto" />
                 </div>
               )}
               {showUltra && <UltraModeSwitch checked={ultra} onChange={(on) => config.setOptions({ ultra: on })} />}
               {/* With Auto on, the slider picks Free or an OpenRouter Auto Router tier. */}
               {auto && <>
-                {!locked && model && <div className="pb-1 pt-1"><AutoTabs model={model} onPick={config.pick} /></div>}
-                <p className="pb-2 pt-1 text-[11.5px] leading-snug text-subtle">{note ? CREDIT_LOCK_NOTE : model?.description}</p>
+                {!locked && !config.acp && model && <div className="pb-1 pt-1"><AutoTabs model={model} onPick={config.pick} /></div>}
+                <p className="pb-2 pt-1 text-[11.5px] leading-snug text-subtle">{note && !config.acp ? CREDIT_LOCK_NOTE : model?.description}</p>
               </>}
             </div>
           )}
@@ -692,7 +698,7 @@ function SliderPicker({ noUltra }: { noUltra: boolean }): ReactNode {
       >
         {!auto && speedIcon}
         <span className="truncate">{model ? (model.auto ? 'Auto' : model.name) : 'Select a model'}</span>
-        {model && (auto || ultra || effort) && <span className={cn('shrink-0', ultra ? 'aurora-text font-medium' : 'text-subtle')}>{label}</span>}
+        {label && (auto || ultra || effort) && <span className={cn('shrink-0', ultra ? 'aurora-text font-medium' : 'text-subtle')}>{label}</span>}
         <ChevronDown size={12} className={cn('picker-chevron shrink-0 text-subtle', open && 'rotate-180')} />
       </button>
       <Popover open={open} onClose={close} anchor={anchor} placement="top-end" offset={8} className={cn('overflow-hidden rounded-2xl!', listing || !model ? 'w-[264px]' : 'w-[228px]')}>
@@ -732,7 +738,7 @@ function SliderPicker({ noUltra }: { noUltra: boolean }): ReactNode {
                 aria-label="Choose a model"
                 className="min-w-0 flex-1 rounded-lg px-1 pb-1 text-center transition-colors hover:bg-hover"
               >
-                <span className={cn('block text-[13px] font-semibold leading-6', ultra ? 'aurora-text' : hasEffort ? 'text-[var(--slider)]' : 'text-fg')}>{label}</span>
+                <span className={cn('block text-[13px] font-semibold leading-6', ultra ? 'aurora-text' : hasEffort ? 'text-[var(--slider)]' : 'text-fg')}>{label || 'Auto'}</span>
                 <span className="-mt-1 flex max-w-full items-center justify-center gap-0.5 text-[11.5px] leading-4 text-muted">
                   <span className="truncate">{auto ? 'Choose a model' : model.name}</span>
                   <ChevronRight size={11} className="shrink-0 opacity-70" />
@@ -748,7 +754,7 @@ function SliderPicker({ noUltra }: { noUltra: boolean }): ReactNode {
                 <RotateCcw size={13} />
               </button>
             </div>
-            {auto && !creditsLocked && <div className="mt-2.5"><AutoSlider model={model} onPick={config.pick} /></div>}
+            {auto && !config.acp && !creditsLocked && <div className="mt-2.5"><AutoSlider model={model} onPick={config.pick} /></div>}
             {(creditNote || model.description) && <p className="mt-2 px-1 text-center text-[11.5px] leading-snug text-subtle">{creditNote ? CREDIT_LOCK_NOTE : model.description}</p>}
             {hasEffort && (
               <div className="mt-2.5">

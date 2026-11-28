@@ -1,4 +1,3 @@
-import { artifactTitle, isScreenshotArtifact } from '@shared/artifacts'
 import { TaskMark } from './TaskMark'
 import {
   AppWindow,
@@ -11,16 +10,12 @@ import {
   FolderGit2,
   FolderOpen,
   FolderPlus,
-  Camera,
   CircleAlert,
-  File,
-  FileDiff,
   FileText,
   GitBranch,
   GitCommitHorizontal,
   Globe,
   Laptop,
-  ListTodo,
   Monitor,
   Paperclip,
   Plug,
@@ -46,14 +41,15 @@ import { FileIcon as FileTypeIcon } from './ProjectFiles'
 import { AcpOptions } from './AcpOptions'
 import { FastIcon, ModelPicker, UltrafastIcon } from './ModelPicker'
 import { ModelBrandIcon } from './SubscriptionIcon'
-import { AUTO_MODEL, needsCredits, usesGalaxyTools } from '@shared/catalog'
+import { isAcpAutoName, AUTO_MODEL, needsCredits, usesGalaxyTools } from '@shared/catalog'
 import { SUBSCRIPTION_ACCOUNT } from '@shared/types'
 import type { ModelBrand } from '@shared/models'
 import { ApprovalPrompt } from './ApprovalPrompt'
+import { LoginPrompt } from './LoginPrompt'
 import { SubscriptionPicker } from './SubscriptionPicker'
 import { AppContextCard } from './AppContextCard'
 import { buildComments, COMMENTS_MARKER, type ComposerComment } from '../lib/comments'
-import { Button, IconButton, MenuItem, MenuSeparator, Popover, Segmented, SkillIcon, Spinner, TextInput } from './ui'
+import { Button, MenuItem, MenuSeparator, Popover, Segmented, SkillIcon, Spinner, TextInput } from './ui'
 import { openLink } from '../lib/openLink'
 
 const PERMISSION_MODES: { value: PermissionMode; label: string; description: string }[] = [
@@ -457,6 +453,7 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
   const draft = useStore((s) => s.draft)
   const mcp = useStore((s) => s.mcp)
   const mcpServers = useStore((s) => s.settings.mcpServers)
+  const chromeControl = useStore((s) => s.settings.browserAgentControl && s.settings.browserChromeControl)
   const panelTabs = useStore((s) => s.panelTabs)
   const terminalOutput = useStore((s) => s.terminalOutput)
   const mentionQueue = useStore((s) => s.mentionQueue)
@@ -579,6 +576,7 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
   const pendingApproval = approvals[0]
   const approvalId = pendingApproval?.approval?.id
   const onRespond = useCallback((id: string) => setResponded((previous) => new Set([...previous, id])), [])
+  const pendingLogin = edit ? undefined : items?.find((item): item is ToolItem => item.kind === 'tool' && item.status === 'awaiting' && !!item.meta?.login)
   const running = chat?.status === 'running' || chat?.status === 'awaiting'
   const projectId = chat?.projectId ?? draft.projectId
   const hasOwnMessage = !chat?.side || (items ?? []).some((item) => item.kind === 'user' && !item.parentId)
@@ -667,7 +665,7 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
             return {
               id: `acp:${option.id}:${choice.value}`,
               kind: option.category === 'mode' ? ('mode' as const) : ('model' as const),
-              name: choice.name,
+              name: option.category === 'model' && isAcpAutoName(choice.name) ? 'Auto' : choice.name,
               detail: selected ? `${option.name} · Selected` : (choice.description ?? `Switch ${option.name.toLowerCase()}`),
               acpOption: option.id,
               acpValue: choice.value
@@ -685,7 +683,7 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
           ...skills.map((skill) => ({ id: `skill:${skill.path}`, kind: 'skill' as const, name: skill.name, detail: skill.description || skill.scope, path: skill.path, displayName: skill.displayName, icon: skill.icon, color: skill.brandColor })),
           { id: 'browser', kind: 'browser' as const, name: 'Browser', detail: 'Use the in-app browser for this task.' },
           { id: 'computer', kind: 'computer' as const, name: 'Computer', detail: useStore.getState().settings.computerUse ? 'Work in other apps in the background.' : 'Turn this on in Settings > Computer Use.' },
-          ...mentionApps.map((entry) => isChromeApp(entry.path)
+          ...mentionApps.filter((entry) => chromeControl || !isChromeApp(entry.path)).map((entry) => isChromeApp(entry.path)
             ? { id: `app:${entry.path}`, kind: 'app' as const, name: 'Chrome', detail: 'Use Google Chrome through the browser tool.', path: entry.path, icon: entry.icon }
             : { id: `app:${entry.path}`, kind: 'app' as const, name: entry.name, detail: entry.path, path: entry.path, icon: entry.icon }),
           ...(Object.keys(GIT_COMMANDS) as GitCommand[]).map((command) => ({ id: `git:${command}`, kind: 'git' as const, name: GIT_COMMANDS[command].label, detail: GIT_COMMANDS[command].detail, git: command })),
@@ -1063,10 +1061,10 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
         </div>
       )}
 
-      {/* Just above the box, below any suggestion chips and queued messages. The shortcuts stay in the compact one-line input too, where the chips are left out. */}
+      {/* Just above the box, below any suggestion chips and queued messages. */}
       {!edit && !chat?.side && (!compact || chat) && (
         <div className="relative mb-1.5 flex min-h-6 items-center gap-1.5 pl-1">
-          {/* Everything at the left shrinks and clips, so it never runs under the shortcuts. Chips wait while the agent runs; the usage bubble covers the task bar. */}
+          {/* Everything shrinks and clips to the row. Chips wait while the agent runs; the usage bubble covers the task bar. */}
           <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-clip py-1.5 -my-1.5 pr-2">
           {!compact && !chat && <ProjectChip chat={chat} />}
           {!followUp && <WorkspaceToggle chat={chat} />}
@@ -1083,15 +1081,16 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
           )}
           {/* The task in progress shares the row too, so it sits on the box like the chips. */}
           {chat && !usageBubble && <CurrentTask chat={chat} items={items} />}
-          {/* The suggestion chips share this row, at the left, with the shortcuts at the right. */}
+          {/* The suggestion chips share this row. */}
           {followUp && chat && !chat.side && !errorShown && !running && <ChatChips chat={chat} items={items} />}
           </div>
-          {chat && <PanelShortcuts chat={chat} />}
         </div>
       )}
 
       {pendingApproval && chat ? (
         <ApprovalPrompt key={approvalId} chatId={chat.id} item={pendingApproval} remaining={approvals.length} onRespond={onRespond} />
+      ) : pendingLogin && chat ? (
+        <LoginPrompt key={pendingLogin.id} chatId={chat.id} item={pendingLogin} />
       ) : <div
         key="message-box"
         ref={messageBox}
@@ -1429,199 +1428,6 @@ function ChatChips({ chat, items }: { chat: Chat; items: Item[] | undefined }): 
           {GIT_COMMANDS[command].label}
         </button>
       ))}
-    </div>
-  )
-}
-
-/** Review, terminal and files in the side panel, at the top right of the input. */
-type ShortcutCard = 'diff' | 'terminal' | 'files'
-
-function CardRow({ onClick, children }: { onClick(): void; children: ReactNode }): ReactNode {
-  return (
-    <button type="button" onClick={onClick} className="flex h-8 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-[12.5px] transition-colors hover:bg-hover">
-      {children}
-    </button>
-  )
-}
-
-/** The files this conversation changed, folder in faint small text after the name, +added -removed at the right end. */
-function DiffCard({ root, items, dirty }: { root: string | null; items: Item[] | undefined; dirty: Set<string> | null }): ReactNode {
-  const openFile = useStore((s) => s.openFile)
-  const totals = new Map<string, { added: number; removed: number }>()
-  for (const item of items ?? []) {
-    if (item.kind !== 'tool' || item.status !== 'done') continue
-    for (const diff of item.meta?.diffs ?? []) {
-      // Committed files are no longer changes: in a git project only the files still uncommitted are listed.
-      if (artifactTitle(diff.path) || (dirty && !dirty.has(diff.path))) continue
-      const sum = totals.get(diff.path) ?? { added: 0, removed: 0 }
-      totals.set(diff.path, { added: sum.added + diff.added, removed: sum.removed + diff.removed })
-    }
-  }
-  const rows = [...totals]
-  // Inside the project: the folder from the project root, left out for a file at the root. Outside: the whole folder path.
-  const folderOf = (path: string): string => {
-    const dir = path.slice(0, path.lastIndexOf('/'))
-    if (root && path.startsWith(`${root}/`)) return dir === root ? '' : dir.slice(root.length + 1)
-    return dir
-  }
-  if (rows.length === 0) return <div className="px-3 py-4 text-center text-[12px] text-subtle">No changes in this conversation yet.</div>
-  return (
-    <>
-      {rows.map(([path, sum]) => (
-        <CardRow key={path} onClick={() => openFile(path)}>
-          <span className="min-w-0 flex-1 truncate">
-            <span className="font-medium text-fg">{basename(path)}</span>
-            {folderOf(path) && <span className="ml-2 text-[11px] text-subtle">{folderOf(path)}</span>}
-          </span>
-          <span className="shrink-0 font-mono text-[11.5px] tabular-nums">
-            <span className="text-ok">+{sum.added}</span> <span className="text-danger">-{sum.removed}</span>
-          </span>
-        </CardRow>
-      ))}
-    </>
-  )
-}
-
-type ShellRow = { id: string; name: string; log: string; exited: boolean; code: number | null }
-
-/** The agent's background commands. Clicking one opens its output in the side panel, read-only; Stop ends it. */
-function ProcessCard({ chatId, shells, stoppingAll }: { chatId: string; shells: ShellRow[] | null; stoppingAll: boolean }): ReactNode {
-  const openFile = useStore((s) => s.openFile)
-  const [stopping, setStopping] = useState<Set<string>>(new Set())
-  if (!shells) return <div className="flex justify-center py-4"><Spinner size={14} className="text-subtle" /></div>
-  if (shells.length === 0) return <div className="px-3 py-4 text-center text-[12px] text-subtle">No background processes.</div>
-  return (
-    <>
-      {shells.map((shell) => (
-        <div key={shell.id} className="flex h-8 w-full min-w-0 items-center rounded-lg transition-colors hover:bg-hover">
-          <button type="button" onClick={() => { openFile(shell.log); useStore.getState().updatePanelTab(shell.log, { customTitle: shell.name }) }} className="flex h-full min-w-0 flex-1 items-center gap-2 pl-2 text-left text-[12.5px]">
-            <SquareTerminal size={13.5} className="shrink-0 text-subtle" />
-            <span className="min-w-0 flex-1 truncate text-fg">{shell.name}</span>
-            <span className={cn('shrink-0 text-[11.5px]', shell.exited || stopping.has(shell.id) || stoppingAll ? 'text-subtle' : 'text-ok')}>{shell.exited ? (shell.code ? `Exited ${shell.code}` : 'Exited') : stopping.has(shell.id) || stoppingAll ? 'Stopping...' : 'Running'}</span>
-          </button>
-          <span className="flex w-14 shrink-0 justify-end pr-1.5">
-            {!shell.exited && !stopping.has(shell.id) && !stoppingAll && <button type="button" onClick={() => { setStopping((current) => new Set(current).add(shell.id)); void window.galaxy.files.stopShells(chatId, shell.id) }} className="h-5 rounded px-1.5 text-[11px] text-muted hover:bg-active hover:text-fg">Stop</button>}
-          </span>
-        </div>
-      ))}
-    </>
-  )
-}
-
-/** Every artifact of the conversation; clicking opens it in the side panel. */
-function ArtifactCard({ chat }: { chat: Chat }): ReactNode {
-  const openFile = useStore((s) => s.openFile)
-  const [files, setFiles] = useState<{ path: string; title: string | null }[] | null>(null)
-  useEffect(() => { void window.galaxy.files.artifacts(chat.id).then(setFiles).catch(() => setFiles([])) }, [chat.id])
-  if (!files) return <div className="flex justify-center py-4"><Spinner size={14} className="text-subtle" /></div>
-  if (files.length === 0) return <div className="px-3 py-4 text-center text-[12px] text-subtle">No artifacts yet.</div>
-  return (
-    <>
-      {files.map((file) => {
-        const label = file.title ?? artifactTitle(file.path) ?? basename(file.path)
-        const Icon = artifactTitle(file.path) === 'Plan' ? FileText : artifactTitle(file.path) === 'Task' ? ListTodo : isScreenshotArtifact(file.path) ? Camera : File
-        return (
-          <CardRow key={file.path} onClick={() => openFile(file.path)}>
-            <Icon size={13.5} className="shrink-0 text-subtle" />
-            <span className="min-w-0 flex-1 truncate text-fg">{label}</span>
-          </CardRow>
-        )
-      })}
-    </>
-  )
-}
-
-/** Review, terminal and files at the top right of the input: each opens a card above it with a preview. */
-function PanelShortcuts({ chat }: { chat: Chat }): ReactNode {
-  const project = useStore((s) => s.projects.find((p) => p.id === chat.projectId))
-  const items = useStore((s) => s.items[chat.id])
-  const root = chat.worktree?.path ?? project?.path ?? null
-  // Files still uncommitted in the project, to drop a change once it is committed. Null outside a git project.
-  const [dirty, setDirty] = useState<Set<string> | null>(null)
-  const refreshDirty = useCallback((): void => {
-    if (!root) return
-    void window.galaxy.review.read(root).then((review) => setDirty(review.isRepo ? new Set(review.diffs.map((diff) => (diff.path.startsWith('/') ? diff.path : `${root}/${diff.path}`))) : null)).catch(() => setDirty(null))
-  }, [root])
-  useEffect(refreshDirty, [refreshDirty, chat.status, items?.length])
-  // Files this conversation changed, from the edits already in the chat, that are still uncommitted; artifacts do not count.
-  const changes = new Set((items ?? []).flatMap((item) => (item.kind === 'tool' && item.status === 'done' ? item.meta?.diffs?.map((diff) => diff.path).filter((path) => !artifactTitle(path) && (!dirty || dirty.has(path))) ?? [] : []))).size
-  // Background commands and artifact files live in the main process: counted again when the chat's activity changes and when the pointer arrives.
-  const [counts, setCounts] = useState({ background: 0, artifacts: 0 })
-  const refresh = useCallback((): void => void window.galaxy.files.panelCounts(chat.id).then(setCounts).catch(() => {}), [chat.id])
-  useEffect(refresh, [refresh, chat.status, items?.length])
-  const [card, setCard] = useState<ShortcutCard | null>(null)
-  const [shells, setShells] = useState<ShellRow[] | null>(null)
-  const [committing, setCommitting] = useState(false)
-  const [stoppingAll, setStoppingAll] = useState(false)
-  // The process list refreshes while its card is open.
-  useEffect(() => {
-    if (card !== 'terminal') return
-    // A process that has exited is not listed.
-    const load = (): void => void window.galaxy.files.shells(chat.id).then((list) => setShells(list.filter((shell) => !shell.exited))).catch(() => {})
-    load()
-    const timer = window.setInterval(load, 1500)
-    return () => window.clearInterval(timer)
-  }, [card, chat.id])
-  const running = (shells ?? []).filter((shell) => !shell.exited).length
-  useEffect(() => { if (running === 0) setStoppingAll(false) }, [running])
-  const box = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!card) return
-    const away = (event: PointerEvent): void => { if (!box.current?.contains(event.target as Node)) setCard(null) }
-    const key = (event: globalThis.KeyboardEvent): void => { if (event.key === 'Escape') setCard(null) }
-    document.addEventListener('pointerdown', away)
-    document.addEventListener('keydown', key)
-    return () => {
-      document.removeEventListener('pointerdown', away)
-      document.removeEventListener('keydown', key)
-    }
-  }, [card])
-  const noun = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
-  const badge = (n: number): ReactNode => (n > 0 ? <span className="absolute -right-0.5 -top-0.5 flex h-3 min-w-3 items-center justify-center rounded-full bg-fg px-0.5 text-[8.5px] font-semibold leading-none text-bg">{n > 99 ? '99+' : n}</span> : null)
-  const toggle = (next: ShortcutCard): void => setCard((current) => (current === next ? null : next))
-  return (
-    <div ref={box} className="ml-auto flex shrink-0 items-center" onPointerEnter={() => { refresh(); refreshDirty() }} onFocus={() => { refresh(); refreshDirty() }}>
-      {card && (
-        <div className="pop-in absolute bottom-full right-0 z-30 mb-2 w-[min(460px,100%)] origin-bottom-right overflow-hidden rounded-2xl border border-line bg-elev shadow-[0_4px_16px_rgba(0,0,0,0.08)]">
-          <div className="flex h-9 items-center gap-2 border-b border-line pl-3 pr-1.5">
-            <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-fg">
-              {card === 'diff' ? noun(changes, 'Change', 'Changes') : card === 'terminal' ? `${noun(counts.background, 'Background process', 'Background processes')} running` : `${noun(counts.artifacts, 'Artifact', 'Artifacts')} for conversation`}
-            </span>
-            {card === 'diff' && changes > 0 && root && (
-              <Button
-                size="sm"
-                disabled={committing}
-                onClick={() => {
-                  setCommitting(true)
-                  void runGitCommand('commit', chat.id, root).finally(() => { setCommitting(false); setCard(null); refreshDirty() })
-                }}
-              >
-                {committing ? <Spinner size={12} /> : <GitCommitHorizontal size={13} />} Commit
-              </Button>
-            )}
-            {card === 'terminal' && running > 0 && (
-              <Button size="sm" disabled={stoppingAll} onClick={() => { setStoppingAll(true); void window.galaxy.files.stopShells(chat.id) }}>
-                {stoppingAll ? <Spinner size={12} /> : <Square size={11} fill="currentColor" />} {stoppingAll ? 'Stopping...' : 'Stop all'}
-              </Button>
-            )}
-          </div>
-          <div className="max-h-[300px] overflow-y-auto p-1">
-            {card === 'diff' ? <DiffCard root={root} items={items} dirty={dirty} /> : card === 'terminal' ? <ProcessCard chatId={chat.id} shells={shells} stoppingAll={stoppingAll} /> : <ArtifactCard chat={chat} />}
-          </div>
-        </div>
-      )}
-      <IconButton label={noun(changes, 'Change', 'Changes')} size="sm" active={card === 'diff'} onClick={() => toggle('diff')}>
-        <FileDiff size={14} />
-        {badge(changes)}
-      </IconButton>
-      <IconButton label={`${noun(counts.background, 'Background process', 'Background processes')} running`} size="sm" active={card === 'terminal'} onClick={() => toggle('terminal')}>
-        <SquareTerminal size={14} />
-        {badge(counts.background)}
-      </IconButton>
-      <IconButton label={`${noun(counts.artifacts, 'Artifact', 'Artifacts')} for conversation`} size="sm" active={card === 'files'} onClick={() => toggle('files')}>
-        <File size={14} />
-        {badge(counts.artifacts)}
-      </IconButton>
     </div>
   )
 }

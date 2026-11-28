@@ -308,6 +308,8 @@ export interface Settings {
   browserBlockPopups: boolean
   /** Off makes the Browser and ListTabs tools fail for every agent. */
   browserAgentControl: boolean
+  /** Off makes those tools refuse Google Chrome and hides @Chrome; the built-in browser still works. */
+  browserChromeControl: boolean
   /** Save a PNG of the page after each browser action the agent takes, into the chat's artifacts folder. */
   saveBrowserScreenshots: boolean
   /** Off makes the Computer tool fail for every agent. */
@@ -586,7 +588,11 @@ export interface ApprovalRequest {
   sessionLabel?: string
 }
 
+export type LoginFieldType = 'text' | 'email' | 'password' | 'tel' | 'number'
+
 export interface ToolMeta {
+  /** A sign-in the agent asks the user to complete in the built-in browser. Only labels: what the user types is never stored. */
+  login?: { origin: string; fields: { label: string; type: LoginFieldType }[] }
   recipientName?: string
   diffs?: FileDiff[]
   exitCode?: number | null

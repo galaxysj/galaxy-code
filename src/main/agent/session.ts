@@ -2,6 +2,7 @@ import { app } from 'electron'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import type {
+  ToolMeta,
   AgentMode,
   ApprovalRequest,
   AskQuestion,
@@ -66,6 +67,7 @@ export class Session {
   controller: AbortController | null = null
   private approvals = new Map<string, { itemId: string; resolve: (decision: ApprovalDecision) => void }>()
   private answers = new Map<string, (answers: Record<string, string> | null) => void>()
+  private logins = new Map<string, (values: string[] | null) => void>()
   private deltaBuffer = new Map<string, { itemId: string; field: 'text' | 'output'; delta: string; offset: number }>()
   private deltaTimer: NodeJS.Timeout | null = null
   private scratchDir: string | null = null
@@ -270,10 +272,31 @@ export class Session {
     this.answers.get(itemId)?.(answers)
   }
 
+  /** Shows a sign-in form for the user and waits. The values only pass through: they never go on the item. */
+  requestLogin(itemId: string, login: NonNullable<ToolMeta['login']>): Promise<string[] | null> {
+    const item = this.item<ToolItem>(itemId)
+    this.update<ToolItem>(itemId, { status: 'awaiting', meta: { ...(item?.meta ?? {}), login } })
+    this.setStatus('awaiting')
+    return new Promise((resolve) => {
+      this.logins.set(itemId, (values) => {
+        this.logins.delete(itemId)
+        const current = this.item<ToolItem>(itemId)
+        if (current) this.update<ToolItem>(itemId, { status: 'running', meta: { ...current.meta, login: undefined } })
+        if (this.running && this.approvals.size === 0 && this.answers.size === 0 && this.logins.size === 0) this.setStatus('running')
+        resolve(values)
+      })
+    })
+  }
+
+  resolveLogin(itemId: string, values: string[] | null): void {
+    this.logins.get(itemId)?.(values)
+  }
+
   /** Releases everything waiting on the user, used when a run is stopped. */
   cancelPending(): void {
     for (const pending of [...this.approvals.values()]) pending.resolve({ allowed: false, note: 'Stopped by user' })
     for (const resolve of [...this.answers.values()]) resolve(null)
+    for (const resolve of [...this.logins.values()]) resolve(null)
   }
 
   /** Marks anything still live as finished so the UI stops spinning. */

@@ -101,6 +101,8 @@ function browserStepTitle(step: Record<string, unknown>): string {
   const action = String(step.action ?? '')
   const target = hasPoint(step) ? `(${String(step.x)}, ${String(step.y)})` : step.ref !== undefined ? `element ${String(step.ref)}` : step.selector ? String(step.selector) : ''
   switch (action) {
+    case 'login':
+      return 'Asked you to sign in'
     case 'create':
       return `Opened ${oneLine(String(step.url || 'new browser tab'), 70)}`
     case 'navigate':
@@ -146,6 +148,10 @@ function browserStepTitle(step: Record<string, unknown>): string {
   }
 }
 
+function requireChromeControl(target: 'embedded' | 'chrome'): void {
+  if (target === 'chrome' && !store.settings.browserChromeControl) throw new Error('The user turned off Chrome control in Settings. Tell them. Do not drive Chrome another way, and use the embedded browser only if they agree.')
+}
+
 function requireBrowserControl(): void {
   if (!store.settings.browserAgentControl) throw new Error('The user turned off agent browser control in Settings. Tell them, and do not try to work around it.')
 }
@@ -172,6 +178,7 @@ export const listTabsTool: ToolDef = {
   async execute(input, ctx) {
     requireBrowserControl()
     const target = browserTarget(input)
+    requireChromeControl(target)
     const tabs = target === 'chrome' ? chromeBrowser.listTabs() : browser.listTabsForChat(ctx.session.team?.chatId ?? ctx.session.id).map(({ title, url, tabIndex }) => ({ tabIndex, title, url }))
     return {
       text: tabs.length ? JSON.stringify(tabs, null, 2) : `No open ${target === 'chrome' ? 'Chrome' : 'browser'} tabs. Call Browser with browser: "${target}" and a create step using the requested URL.`,
@@ -183,7 +190,7 @@ export const listTabsTool: ToolDef = {
 export const browserTool: ToolDef = {
   name: 'Browser',
   kind: 'browser',
-  description: `Control in-app Chromium tabs in the current chat's window. tabIndex is scoped to that window; use ListTabs to find its tabs. By default tabs open and actions run in the background without opening the sidebar or changing the user's selected tab or keyboard focus. For navigate, set background:false to open the sidebar and select the target tab so the user can watch. Choose based on the user's intent: show pages they ask to open or see; keep research and implementation checks in the background. Use it to check pages you built, reproduce UI bugs, or work through sites that need interaction.
+  description: `Control a browser: the built-in one (default) or Google Chrome with browser: "chrome". Built-in tabs belong to the current chat's window. tabIndex is scoped to that window; use ListTabs to find its tabs. By default tabs open and actions run in the background without opening the sidebar or changing the user's selected tab or keyboard focus. For navigate, set background:false to open the sidebar and select the target tab so the user can watch. Choose based on the user's intent: show pages they ask to open or see; keep research and implementation checks in the background. Use it to check pages you built, reproduce UI bugs, or work through sites that need interaction.
 
 Set the top-level \`browser\` to "chrome" when the user asks for Google Chrome or picks @Chrome; never drive Chrome with the Computer tool. It launches a regular Chrome window using Galaxy Code's separate profile, which holds none of the user's own tabs or sign-ins. The agent's cursor and a blue glow mark every Chrome tab and window under control, including new ones that pages open. Select Chrome tabs with ListTabs using the same browser value. Chrome indices are in opening order within this profile; use an explicit tabIndex to choose a tab, or omit it to stay on the previous step's tab (most recently opened tab when starting a call). Chrome uses full HTTP(S) URLs or local file URLs, and background:false brings the tab forward in Chrome. Chrome may bring a newly created tab to the foreground.
 
@@ -192,7 +199,7 @@ Each call has a short \`title\` and a list of \`steps\`. Steps run in order. Aft
 Instead of a ref or selector, click, type and scroll accept \`x\` and \`y\`, and drag requires them. Use them for canvases, maps, sliders and anything else a snapshot does not list. They are pixels of the tab's latest screenshot image, with the origin at its top-left, and the screenshot result states the image's size. Galaxy Code converts them for the page's device pixel ratio and any downscaling, so never adjust them yourself. Take a new screenshot after the page or its layout changes.
 
 Actions, each a step with its own fields:
-- create: open a new tab, even when ListTabs is empty. Pass the requested url, or omit it for a blank tab. Never pass tabIndex. Reveals the tab by default; use background:true for background research. An empty tab list is not a blocker: create the tab yourself.
+- create: open a new tab, even when ListTabs is empty. Pass the requested url, or omit it for a blank tab (in Chrome, Galaxy Code start page). Never pass tabIndex. Reveals the tab by default; use background:true for background research. An empty tab list is not a blocker: create the tab yourself.
 - navigate: load \`url\` in \`tabIndex\`. As the first step, omit tabIndex to open a new tab. \`background\` defaults to true; set false to reveal and select the tab in the sidebar, or true to keep the user's current selection. This also works when navigating an existing tab. Returns its tabIndex and page outline.
 - navigate_file: load the local file at \`path\` (absolute, or relative to the working directory) the same way navigate loads a url. Use it to view HTML, PDFs and images.
 - snapshot: list interactive elements with numeric refs, plus the page text. Take one before clicking or typing by ref, and again after the page changes.
@@ -208,6 +215,7 @@ Actions, each a step with its own fields:
 - console: recent console messages from the page.
 - tabs: list browser tabs with title, URL and 1-based tabIndex in sidebar order. ListTabs provides the same list. File preview pages are excluded.
 - close: close the tab at tabIndex.
+- login (built-in browser only): ask the user to sign in on the tab's page. Snapshot first, then pass \`fields\` (label plus ref or selector for each input, such as email and password) and the sign-in button as the step's \`ref\` or \`selector\`. The app shows the user a private form, fills the page and presses the button. You never see what they type; never ask for it in chat or type it yourself. Take a snapshot afterwards to see the result. Example step: {"action":"login","fields":[{"label":"Email","ref":2},{"label":"Password","ref":3}],"ref":4}
 Use tabIndex as the only browser tab selector. A step without tabIndex stays on the previous step's tab; with none before it, it uses the user's current tab, or the newest tab when no browser tab is showing. Navigate without tabIndex opens a new tab instead, and close always needs tabIndex. Pass tabIndex to work on any other tab. Use create to open a second tab in one call. Indices can change when tabs move or close; use ListTabs to refresh them. Controls work even if the user has another tab selected.
 Examples: {"title":"Open example.com and read the page","steps":[{"action":"navigate","url":"https://example.com"},{"action":"snapshot"}]} reads a page in a new background tab. {"title":"Show the local app","steps":[{"action":"navigate","url":"http://localhost:5000","background":false},{"action":"screenshot"}]} opens and shows the page to the user. {"title":"Submit the search","steps":[{"action":"type","tabIndex":1,"selector":"input[name=q]","text":"hello","submit":true},{"action":"screenshot"}]} works in tab 1. {"title":"Open the third link","steps":[{"action":"click","tabIndex":1,"ref":3}]} is a single step. {"title":"Drag the slider to the right","steps":[{"action":"drag","tabIndex":1,"x":120,"y":340,"toX":480,"toY":340}]} uses coordinates from a screenshot.`,
   parameters: {
@@ -224,9 +232,10 @@ Examples: {"title":"Open example.com and read the page","steps":[{"action":"navi
           properties: {
             action: {
               type: 'string',
-              enum: ['create', 'navigate', 'navigate_file', 'snapshot', 'click', 'drag', 'type', 'press', 'scroll', 'screenshot', 'evaluate', 'back', 'forward', 'reload', 'wait', 'console', 'dialog', 'resize', 'tabs', 'close']
+              enum: ['create', 'navigate', 'navigate_file', 'snapshot', 'click', 'drag', 'type', 'press', 'scroll', 'screenshot', 'evaluate', 'back', 'forward', 'reload', 'wait', 'console', 'dialog', 'resize', 'tabs', 'close', 'login']
             },
             url: { type: 'string' },
+            fields: { type: 'array', description: 'login only: the inputs the user fills in, each with a label and its ref or selector.', items: { type: 'object', properties: { label: { type: 'string' }, ref: { type: 'integer' }, selector: { type: 'string' } }, required: ['label'] } },
             path: { type: 'string', description: 'navigate_file only: the local file to open.' },
             background: { type: 'boolean', description: 'create defaults to false (show the new tab); navigate defaults to true (background). false reveals the sidebar and selects the tab. Use false when the user asks to open or show a page; true for background research and checks.' },
             tabIndex: { type: 'integer', minimum: 1, description: 'The only browser tab selector: 1-based index from ListTabs, create, or navigate. Omit to stay on the previous step\'s tab, or to use the user\'s current tab when there is none. Required for close. Omit for tabs, create, or navigate to a new tab.' },
@@ -270,6 +279,7 @@ Examples: {"title":"Open example.com and read the page","steps":[{"action":"navi
     // The call is about to fail, so there is nothing to approve.
     if (!store.settings.browserAgentControl) return null
     const target = browserTarget(input)
+    if (target === 'chrome' && !store.settings.browserChromeControl) return null
     const steps = browserSteps(input)
     if (steps.every(readsOnly)) return null
     // Only the target and steps are judged; the title is the model's own description.
@@ -282,8 +292,12 @@ Examples: {"title":"Open example.com and read the page","steps":[{"action":"navi
   async execute(input, ctx) {
     requireBrowserControl()
     const target = browserTarget(input)
+    requireChromeControl(target)
     const run = () => runBrowserSteps(input, ctx, target)
-    return target === 'chrome' ? chromeBrowser.run(run, ctx.signal) : run()
+    if (target !== 'chrome') return run()
+    ctx.signal.throwIfAborted()
+    chromeBrowser.beginRun(ctx.session.team?.chatId ?? ctx.session.id)
+    return chromeBrowser.run(run, ctx.signal)
   }
 }
 
@@ -319,6 +333,21 @@ async function runBrowserSteps(
       if (step.action === 'navigate_file' && !step.path) throw new ToolInputError('`path` is required for navigate_file')
       const normalized = step.action === 'navigate_file' ? { ...step, action: 'navigate', url: pathToFileURL(resolvePath(ctx.cwd, String(step.path))).href } : step
       const action = { ...normalized, tabIndex: target === 'chrome' ? step.tabIndex : tabIndex } as unknown as BrowserAction
+      if (action.action as string === 'login') {
+        if (target === 'chrome') throw new ToolInputError('login is for the built-in browser. In Chrome, ask the user to sign in in the Chrome window.')
+        if (ctx.parentId) throw new ToolInputError('Subagents cannot ask the user to sign in. Report that a sign-in is needed.')
+        const fields = Array.isArray(step.fields) ? (step.fields as Record<string, unknown>[]) : []
+        if (!fields.length || fields.length > 6) throw new ToolInputError('login needs 1 to 6 `fields`')
+        const targetOf = (value: Record<string, unknown>) => ({ ...(value.ref !== undefined ? { ref: Number(value.ref) } : {}), ...(value.selector ? { selector: String(value.selector) } : {}) })
+        const button = targetOf(step)
+        const result = await browser.signIn(chatId, tabIndex, {
+          fields: fields.map((field) => ({ ...targetOf(field ?? {}), label: oneLine(String(field?.label ?? 'Field'), 60) })),
+          ...(Object.keys(button).length ? { button } : {})
+        }, (login) => ctx.session.requestLogin(ctx.itemId, login), ctx.signal)
+        tabIndex = result.tabIndex ?? tabIndex
+        outputs.push(steps.length > 1 ? `${label}\n${result.text}` : result.text)
+        continue
+      }
       const result = target === 'chrome'
         ? await chromeBrowser.act(action, chromeTabId, (id) => { chromeTabId = id }, ctx.signal)
         : await browser.act(chatId, action, ctx.signal)

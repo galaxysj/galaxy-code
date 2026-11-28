@@ -86,6 +86,7 @@ function defaultSettings(): Settings {
     browserSearchEngine: 'duckduckgo',
     browserBlockPopups: false,
     browserAgentControl: true,
+    browserChromeControl: true,
     saveBrowserScreenshots: true,
     computerUse: false,
     appContext: true,
