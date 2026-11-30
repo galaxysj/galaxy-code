@@ -180,8 +180,6 @@ export function App(): ReactNode {
     void init()
   }, [init])
 
-  }, [])
-
   useEffect(() => {
     let frame = 0
     const resize = (): void => {
