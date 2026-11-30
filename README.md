@@ -2,7 +2,8 @@
 Your coding agents. One clear workspace.
 
 
-<img width="1582" height="957" alt="Galaxy Code screenshot" src="https://github.com/user-attachments/assets/47f430a6-275d-450e-a4d8-f53ccc027d34" />
+<img width="1472" height="953" alt="Home Screen" src="https://github.com/user-attachments/assets/a338d845-d2fb-4d8c-ae56-8520c63c88cf" />
+
 
 **Galaxy Code** is an all-in-one AI-powered development environment inspired by [Cursor](https://cursor.com), [Codex](https://chatgpt.com/codex), and [Claude Code](https://claude.dev), powered by [OpenRouter](https://openrouter.ai).
 
