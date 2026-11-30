@@ -4,7 +4,10 @@ import type { ToolItem } from '@shared/types'
 import { useStore } from '../store'
 import { Button, TextInput } from './ui'
 
-/** Replaces the message box while the agent waits for the user to sign in. What is typed goes to the page, never to the agent. */
+/**
+ * Replaces the message box while the agent waits for the user to sign in or to solve a CAPTCHA, which comes with its
+ * picture. What is typed goes to the page.
+ */
 export function LoginPrompt({ chatId, item }: { chatId: string; item: ToolItem }): ReactNode {
   const login = item.meta!.login!
   const [values, setValues] = useState<string[]>(() => login.fields.map(() => ''))
@@ -25,7 +28,7 @@ export function LoginPrompt({ chatId, item }: { chatId: string; item: ToolItem }
 
   return (
     <form
-      aria-label="Sign-in request"
+      aria-label={login.image ? 'CAPTCHA request' : 'Sign-in request'}
       className="composer-swap min-w-0 rounded-2xl bg-elev px-4 py-3.5 shadow-composer"
       onSubmit={(event) => { event.preventDefault(); void respond(values) }}
       onKeyDown={(event) => { if (event.key === 'Escape') void respond(null) }}
@@ -33,10 +36,13 @@ export function LoginPrompt({ chatId, item }: { chatId: string; item: ToolItem }
       <div className="flex items-start gap-2.5">
         <KeyRound size={17} className="mt-0.5 shrink-0 text-muted" />
         <div className="min-w-0 flex-1">
-          <div className="text-[13.5px] font-medium text-fg">Sign in to <span className="break-all">{login.origin}</span></div>
-          <p className="mt-1 text-[12px] leading-snug text-muted">What you type goes to this page in the built-in browser. The agent cannot see it.</p>
+          <div className="break-words text-[13.5px] font-medium text-fg">{login.question ?? (login.image ? 'Solve the CAPTCHA' : 'Sign in')}</div>
+          {/* The agent words the question; the app always says which site gets the answer. */}
+          <div className="mt-0.5 break-all text-[12px] text-fg">{login.origin}</div>
+          <p className="mt-1 text-[12px] leading-snug text-muted">{login.image ? 'Your answer is entered into this page in the built-in browser. Never type a password here.' : 'What you type goes to this page in the built-in browser. The agent cannot see it.'}</p>
         </div>
       </div>
+      {login.image && <img src={login.image} alt="CAPTCHA" draggable={false} className="mt-3 max-h-60 max-w-full rounded-md border border-line bg-white object-contain" />}
       <div className="mt-3 space-y-2">
         {login.fields.map((field, index) => (
           <label key={index} className="block">
@@ -52,8 +58,8 @@ export function LoginPrompt({ chatId, item }: { chatId: string; item: ToolItem }
         ))}
       </div>
       <div className="mt-3 flex items-center justify-end gap-1.5">
-        <Button size="sm" type="button" className="mr-auto" onClick={() => void respond(null)}>Cancel</Button>
-        <Button size="sm" variant="primary" type="submit">Sign in</Button>
+        <Button size="sm" type="button" onClick={() => void respond(null)}>Cancel</Button>
+        <Button size="sm" variant="primary" type="submit">{login.image ? 'Submit' : 'Sign in'}</Button>
       </div>
     </form>
   )

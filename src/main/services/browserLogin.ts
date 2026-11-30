@@ -10,9 +10,51 @@ export interface LoginTarget {
 }
 
 export interface LoginRequest {
+  question?: string
   fields: (LoginTarget & { label: string })[]
   /** The sign-in button. Without it the form of the last field is submitted. */
   button?: LoginTarget
+}
+
+export interface CaptchaRequest {
+  question?: string
+  input: LoginTarget
+  /** The picture to read: an element, or a rectangle in the latest screenshot's pixels. */
+  image: LoginTarget | { x: number; y: number; width: number; height: number }
+}
+
+/** Returns where an element is, in the viewport's CSS pixels, scrolling only if part of it is out of view. */
+export function elementRectScript(target: LoginTarget): string {
+  const selector = target.ref !== undefined ? `[data-gx-ref="${Number(target.ref)}"]` : target.selector ?? ''
+  return `(() => {
+    let el = null;
+    try { el = document.querySelector(${JSON.stringify(selector)}); } catch {}
+    if (!el) return null;
+    let r = el.getBoundingClientRect();
+    // A live picture asks again and again; scrolling a page that already shows the element would make it jump.
+    if (r.top < 0 || r.left < 0 || r.bottom > innerHeight || r.right > innerWidth) {
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      r = el.getBoundingClientRect();
+    }
+    return { x: r.left, y: r.top, width: r.width, height: r.height };
+  })()`
+}
+
+export type CropArea = CaptchaRequest['image']
+
+/** A form the agent puts together about a page, in its own words. */
+export interface PromptRequest {
+  title?: string
+  items: (
+    | { type: 'text'; text: string }
+    | { type: 'image'; label?: string; area: CropArea; live: boolean }
+    | { type: 'input'; label: string; target?: LoginTarget }
+    | { type: 'button'; label: string; target?: LoginTarget; closes: boolean }
+  )[]
+}
+
+export function elementTextScript(selector: string): string {
+  return `(() => { const el = document.querySelector(${JSON.stringify(selector)}); return String(el?.innerText || el?.value || el?.getAttribute('aria-label') || el?.localName || '').replace(/\\s+/g, ' ').trim().slice(0, 60); })()`
 }
 
 export interface LoginPageField {

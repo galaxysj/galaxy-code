@@ -590,9 +590,43 @@ export interface ApprovalRequest {
 
 export type LoginFieldType = 'text' | 'email' | 'password' | 'tel' | 'number'
 
+/** One part of a form the agent puts in front of the user about a page. */
+export type PagePromptBlock =
+  | { type: 'text'; text: string }
+  /** A crop of the page, fetched while the form is open; live ones keep updating. */
+  | { type: 'image'; label?: string; live: boolean }
+  /** What is typed goes into a field of the page, or to the agent when bound is false. */
+  | { type: 'input'; label: string; inputType: LoginFieldType; bound: boolean }
+  /** `target` is the text of the page element it presses. */
+  | { type: 'button'; label: string; target?: string; closes: boolean }
+
+export interface PagePrompt {
+  origin: string
+  title?: string
+  blocks: PagePromptBlock[]
+}
+
+/** The user working a live picture. Points are fractions of the picture, from its top left. */
+export type PagePromptInput =
+  | { type: 'click'; x: number; y: number }
+  | { type: 'drag'; x: number; y: number; toX: number; toY: number }
+  | { type: 'scroll'; x: number; y: number; deltaX: number; deltaY: number }
+
+/** What the user did with a page prompt. `button` is a block index; without it the form was submitted. Inputs are in block order. */
+export interface PagePromptAnswer {
+  button?: number
+  values: string[]
+}
+
 export interface ToolMeta {
-  /** A sign-in the agent asks the user to complete in the built-in browser. Only labels: what the user types is never stored. */
-  login?: { origin: string; fields: { label: string; type: LoginFieldType }[] }
+  prompt?: PagePrompt
+  /** The agent handed a browser tab to the user. Continue sets `done` and resumes the agent. */
+  control?: { browser: 'embedded' | 'chrome'; tabId: string; message?: string; done?: boolean }
+  /**
+   * A sign-in or CAPTCHA the agent asks the user to complete in the built-in browser. Only labels and, for a CAPTCHA,
+   * the picture to read (a data URL): what the user types is never stored.
+   */
+  login?: { origin: string; question?: string; fields: { label: string; type: LoginFieldType }[]; image?: string }
   recipientName?: string
   diffs?: FileDiff[]
   exitCode?: number | null

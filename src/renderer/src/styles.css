@@ -54,6 +54,7 @@
   --diff-del-gutter: rgba(242, 118, 107, 0.3);
   --shadow-popover: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);
   --shadow-input: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 8px 24px rgba(0, 0, 0, 0.22);
+  --input-ring: rgba(255, 255, 255, 0.09);
   --hl-keyword: #c792ea;
   --hl-string: #9ece8a;
   --hl-number: #e0a56b;
@@ -92,6 +93,7 @@
   --diff-del-gutter: rgba(201, 56, 44, 0.26);
   --shadow-popover: 0 0 0 1px rgba(38, 37, 30, 0.1), 0 12px 32px rgba(38, 37, 30, 0.14), 0 2px 6px rgba(38, 37, 30, 0.06);
   --shadow-input: 0 0 0 1px rgba(38, 37, 30, 0.11), 0 6px 20px rgba(38, 37, 30, 0.07);
+  --input-ring: rgba(38, 37, 30, 0.11);
   --hl-keyword: #8b3fc7;
   --hl-string: #2f7d3b;
   --hl-number: #b0590f;
@@ -981,4 +983,18 @@
   background: none;
   color: inherit;
   font: inherit;
+}
+
+/* Message bubbles keep a thin border and never a shadow. */
+.bubble-ring {
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+/* The chat input and its suggestion chips: the focused shadow is the previous unfocused one; unfocused is half of it. */
+.input-shadow {
+  box-shadow: 0 0 0 1px var(--input-ring), 0 1px 12px rgba(0, 0, 0, 0.07);
+}
+
+.input-shadow:focus-within {
+  box-shadow: 0 0 0 1px var(--input-ring), 0 1px 12px rgba(0, 0, 0, 0.14);
 }

@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { resolveImageModels } from '@shared/catalog'
 import type { AskQuestion, PresentedFile } from '@shared/types'
 import { browser, saveBrowserScreenshot, type BrowserAction } from '../services/browser'
+import type { PromptRequest } from '../services/browserLogin'
 import { chromeBrowser } from '../services/chromeBrowser'
 import { memoryPath, updateMemory, type MemoryAction } from '../services/memory'
 import { generateImage } from '../services/openrouter'
@@ -101,6 +102,10 @@ function browserStepTitle(step: Record<string, unknown>): string {
   const action = String(step.action ?? '')
   const target = hasPoint(step) ? `(${String(step.x)}, ${String(step.y)})` : step.ref !== undefined ? `element ${String(step.ref)}` : step.selector ? String(step.selector) : ''
   switch (action) {
+    case 'prompt':
+      return 'Asked you about the page'
+    case 'captcha':
+      return 'Asked you to solve a CAPTCHA'
     case 'login':
       return 'Asked you to sign in'
     case 'create':
@@ -146,6 +151,35 @@ function browserStepTitle(step: Record<string, unknown>): string {
     default:
       return `Browser ${action}`
   }
+}
+
+/** The agent's own wording for what it asks the user, shown above the form. */
+function question(step: Record<string, unknown>): { question?: string } {
+  const text = typeof step.question === 'string' ? oneLine(step.question.trim(), 200) : ''
+  return text ? { question: text } : {}
+}
+
+/** The agent's `prompt` step, checked and put into shape. */
+function promptRequest(step: Record<string, unknown>): PromptRequest {
+  const raw = Array.isArray(step.items) ? (step.items as Record<string, unknown>[]) : []
+  if (!raw.length || raw.length > 12) throw new ToolInputError('prompt needs 1 to 12 `items`')
+  const items = raw.map((entry, index): PromptRequest['items'][number] => {
+    const item = entry ?? {}
+    const target = { ...(item.ref !== undefined ? { ref: Number(item.ref) } : {}), ...(item.selector ? { selector: String(item.selector) } : {}) }
+    const bound = Object.keys(target).length ? target : undefined
+    const label = oneLine(String(item.label ?? '').trim(), 60)
+    if (item.type === 'text') return { type: 'text', text: truncateEnd(String(item.text ?? ''), 500) }
+    if (item.type === 'image') {
+      const [x, y, width, height] = ['x', 'y', 'width', 'height'].map((key) => num(item, key))
+      if (!bound && [x, y, width, height].some((value) => value === undefined)) throw new ToolInputError(`Item ${index + 1}: an image needs a ref or selector, or x, y, width and height`)
+      return { type: 'image', label: label || undefined, area: bound ?? { x: x!, y: y!, width: width!, height: height! }, live: item.live === true }
+    }
+    if (!label) throw new ToolInputError(`Item ${index + 1} needs a \`label\``)
+    if (item.type === 'input') return { type: 'input', label, target: bound }
+    if (item.type === 'button') return { type: 'button', label, target: bound, closes: item.keep_open !== true }
+    throw new ToolInputError(`Item ${index + 1}: type must be text, image, input or button`)
+  })
+  return { title: question(step).question, items }
 }
 
 function requireChromeControl(target: 'embedded' | 'chrome'): void {
@@ -199,7 +233,7 @@ Each call has a short \`title\` and a list of \`steps\`. Steps run in order. Aft
 Instead of a ref or selector, click, type and scroll accept \`x\` and \`y\`, and drag requires them. Use them for canvases, maps, sliders and anything else a snapshot does not list. They are pixels of the tab's latest screenshot image, with the origin at its top-left, and the screenshot result states the image's size. Galaxy Code converts them for the page's device pixel ratio and any downscaling, so never adjust them yourself. Take a new screenshot after the page or its layout changes.
 
 Actions, each a step with its own fields:
-- create: open a new tab, even when ListTabs is empty. Pass the requested url, or omit it for a blank tab (in Chrome, Galaxy Code start page). Never pass tabIndex. Reveals the tab by default; use background:true for background research. An empty tab list is not a blocker: create the tab yourself.
+- create: open a new tab, even when ListTabs is empty. Pass the requested url, or omit it for a blank tab (in Chrome, Galaxy Code start page). Never pass tabIndex. Stays in the background by default; set background:false only when the user asked to see the page. In Chrome, a new tab comes forward by default. An empty tab list is not a blocker: create the tab yourself.
 - navigate: load \`url\` in \`tabIndex\`. As the first step, omit tabIndex to open a new tab. \`background\` defaults to true; set false to reveal and select the tab in the sidebar, or true to keep the user's current selection. This also works when navigating an existing tab. Returns its tabIndex and page outline.
 - navigate_file: load the local file at \`path\` (absolute, or relative to the working directory) the same way navigate loads a url. Use it to view HTML, PDFs and images.
 - snapshot: list interactive elements with numeric refs, plus the page text. Take one before clicking or typing by ref, and again after the page changes.
@@ -215,7 +249,9 @@ Actions, each a step with its own fields:
 - console: recent console messages from the page.
 - tabs: list browser tabs with title, URL and 1-based tabIndex in sidebar order. ListTabs provides the same list. File preview pages are excluded.
 - close: close the tab at tabIndex.
-- login (built-in browser only): ask the user to sign in on the tab's page. Snapshot first, then pass \`fields\` (label plus ref or selector for each input, such as email and password) and the sign-in button as the step's \`ref\` or \`selector\`. The app shows the user a private form, fills the page and presses the button. You never see what they type; never ask for it in chat or type it yourself. Take a snapshot afterwards to see the result. Example step: {"action":"login","fields":[{"label":"Email","ref":2},{"label":"Password","ref":3}],"ref":4}
+- login (built-in browser only): ask the user to sign in on the tab's page. Snapshot first, then pass \`fields\` (label plus ref or selector for each input, such as email and password) and the sign-in button as the step's \`ref\` or \`selector\`. Set \`question\` to what you want to ask, written in English. The app shows the user a private form, fills the page and presses the button. You never see what they type; never ask for it in chat or type it yourself. Take a snapshot afterwards to see the result. Example step: {"action":"login","fields":[{"label":"Email","ref":2},{"label":"Password","ref":3}],"ref":4}
+- prompt (built-in browser only): put your own form about the page in front of the user. Set \`question\` (English) as its title and list \`items\`: {type:"text", text}; {type:"image", ref|selector or x,y,width,height, label?, live?} crops the page, and live:true keeps it updating and lets the user click, drag and scroll the page through it; {type:"input", label, ref|selector?} fills that page field, or without a target its answer comes back to you; {type:"button", label, ref|selector?, keep_open?} fills the bound boxes then presses that element, and keep_open:true leaves the form up (for example to refresh a picture). A form with no closing button gets Submit. Never use it for passwords. Example: {"action":"prompt","question":"Pick the seat","items":[{"type":"image","selector":"#map","live":true},{"type":"button","label":"Next section","selector":"#next","keep_open":true},{"type":"input","label":"Seat number","selector":"#seat"},{"type":"button","label":"Confirm","selector":"#ok"}]}
+- captcha (built-in browser only): when a page shows a CAPTCHA answered by typing, ask the user to solve it. Never read or guess it yourself. Pass \`input\` (ref or selector of the answer box) and the picture as \`image\` (ref or selector), or crop it with \`x\`, \`y\`, \`width\`, \`height\` from the latest screenshot. The step never presses a page button such as Continue or Verify, so do not name one: Once the user has finished their part (pressed Submit or Done), take a snapshot or screenshot and press the page's own Confirm, Verify or Continue button right away if it is still waiting; do not ask them whether their answer is right or whether to press it. Then carry on yourself. Set \`question\` to what you want to ask, written in English. The app shows the user the question, the cropped picture and one box and fills in the answer. Add \`live:true\` to mirror that part of the page live, so the user can click, drag and scroll it; then \`input\` is optional, which suits checkbox, slider and image-selection CAPTCHAs in part of a page. A CAPTCHA that takes the whole screen goes to RequestUserControl instead. Example steps: {"action":"captcha","image":{"selector":"#captcha img"},"input":{"ref":3}} and {"action":"captcha","live":true,"image":{"selector":".g-recaptcha"}}
 Use tabIndex as the only browser tab selector. A step without tabIndex stays on the previous step's tab; with none before it, it uses the user's current tab, or the newest tab when no browser tab is showing. Navigate without tabIndex opens a new tab instead, and close always needs tabIndex. Pass tabIndex to work on any other tab. Use create to open a second tab in one call. Indices can change when tabs move or close; use ListTabs to refresh them. Controls work even if the user has another tab selected.
 Examples: {"title":"Open example.com and read the page","steps":[{"action":"navigate","url":"https://example.com"},{"action":"snapshot"}]} reads a page in a new background tab. {"title":"Show the local app","steps":[{"action":"navigate","url":"http://localhost:5000","background":false},{"action":"screenshot"}]} opens and shows the page to the user. {"title":"Submit the search","steps":[{"action":"type","tabIndex":1,"selector":"input[name=q]","text":"hello","submit":true},{"action":"screenshot"}]} works in tab 1. {"title":"Open the third link","steps":[{"action":"click","tabIndex":1,"ref":3}]} is a single step. {"title":"Drag the slider to the right","steps":[{"action":"drag","tabIndex":1,"x":120,"y":340,"toX":480,"toY":340}]} uses coordinates from a screenshot.`,
   parameters: {
@@ -232,12 +268,17 @@ Examples: {"title":"Open example.com and read the page","steps":[{"action":"navi
           properties: {
             action: {
               type: 'string',
-              enum: ['create', 'navigate', 'navigate_file', 'snapshot', 'click', 'drag', 'type', 'press', 'scroll', 'screenshot', 'evaluate', 'back', 'forward', 'reload', 'wait', 'console', 'dialog', 'resize', 'tabs', 'close', 'login']
+              enum: ['create', 'navigate', 'navigate_file', 'snapshot', 'click', 'drag', 'type', 'press', 'scroll', 'screenshot', 'evaluate', 'back', 'forward', 'reload', 'wait', 'console', 'dialog', 'resize', 'tabs', 'close', 'login', 'captcha', 'prompt']
             },
             url: { type: 'string' },
+            live: { type: 'boolean', description: 'captcha only: show a live mirror of the picture that the user can click, drag and scroll.' },
+            items: { type: 'array', maxItems: 12, description: 'prompt only: the parts of the form, top to bottom.', items: { type: 'object', properties: { type: { type: 'string', enum: ['text', 'image', 'input', 'button'] }, text: { type: 'string' }, label: { type: 'string' }, ref: { type: 'integer' }, selector: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' }, width: { type: 'number' }, height: { type: 'number' }, live: { type: 'boolean' }, keep_open: { type: 'boolean' } }, required: ['type'] } },
+            question: { type: 'string', maxLength: 200, description: 'login, captcha and prompt: what to ask the user, written in English, shown above the form.' },
+            input: { type: 'object', description: 'captcha only: the box the answer goes into.', properties: { ref: { type: 'integer' }, selector: { type: 'string' } } },
+            image: { type: 'object', description: 'captcha only: the CAPTCHA picture element. Instead of it, x, y, width and height crop the latest screenshot.', properties: { ref: { type: 'integer' }, selector: { type: 'string' } } },
             fields: { type: 'array', description: 'login only: the inputs the user fills in, each with a label and its ref or selector.', items: { type: 'object', properties: { label: { type: 'string' }, ref: { type: 'integer' }, selector: { type: 'string' } }, required: ['label'] } },
             path: { type: 'string', description: 'navigate_file only: the local file to open.' },
-            background: { type: 'boolean', description: 'create defaults to false (show the new tab); navigate defaults to true (background). false reveals the sidebar and selects the tab. Use false when the user asks to open or show a page; true for background research and checks.' },
+            background: { type: 'boolean', description: 'Built-in tabs default to true (background); in Chrome, create defaults to false. false reveals the sidebar and selects the tab: use it only when the user asked to open or see a page, never just because a step needs the user.' },
             tabIndex: { type: 'integer', minimum: 1, description: 'The only browser tab selector: 1-based index from ListTabs, create, or navigate. Omit to stay on the previous step\'s tab, or to use the user\'s current tab when there is none. Required for close. Omit for tabs, create, or navigate to a new tab.' },
             ref: { type: 'integer', description: 'Element ref from the latest snapshot.' },
             selector: { type: 'string', description: 'CSS selector, as an alternative to ref.' },
@@ -253,8 +294,8 @@ Examples: {"title":"Open example.com and read the page","steps":[{"action":"navi
             amount: { type: 'integer' },
             script: { type: 'string' },
             seconds: { type: 'number' },
-            width: { type: 'integer', description: 'resize only: page width in CSS pixels, such as 390 for a phone or 1440 for a desktop. Leave out width and height to go back to the panel size.' },
-            height: { type: 'integer', description: 'resize only: page height in CSS pixels.' },
+            width: { type: 'integer', description: 'resize: page width in CSS pixels, such as 390 for a phone or 1440 for a desktop; leave out width and height to go back to the panel size. captcha: crop width in screenshot pixels.' },
+            height: { type: 'integer', description: 'resize: page height in CSS pixels. captcha: crop height in screenshot pixels.' },
             accept: { type: 'boolean', description: 'dialog only: accept (default) or dismiss the next alert, confirm or prompt. Put the step before the action that opens it; text answers a prompt. Without it, confirms and prompts are dismissed while you work.' }
           },
           required: ['action']
@@ -341,9 +382,59 @@ async function runBrowserSteps(
         const targetOf = (value: Record<string, unknown>) => ({ ...(value.ref !== undefined ? { ref: Number(value.ref) } : {}), ...(value.selector ? { selector: String(value.selector) } : {}) })
         const button = targetOf(step)
         const result = await browser.signIn(chatId, tabIndex, {
+          ...question(step),
           fields: fields.map((field) => ({ ...targetOf(field ?? {}), label: oneLine(String(field?.label ?? 'Field'), 60) })),
           ...(Object.keys(button).length ? { button } : {})
         }, (login) => ctx.session.requestLogin(ctx.itemId, login), ctx.signal)
+        tabIndex = result.tabIndex ?? tabIndex
+        outputs.push(steps.length > 1 ? `${label}\n${result.text}` : result.text)
+        continue
+      }
+      if (action.action as string === 'prompt') {
+        if (target === 'chrome') throw new ToolInputError('prompt is for the built-in browser. In Chrome, use RequestUserControl.')
+        if (ctx.parentId) throw new ToolInputError('Subagents cannot prompt the user. Report what is needed.')
+        const result = await browser.prompt(chatId, tabIndex, promptRequest(step), {
+          show: (prompt, handlers) => ctx.session.requestPrompt(ctx.itemId, prompt, handlers),
+          close: () => ctx.session.closePrompt(ctx.itemId)
+        }, ctx.signal)
+        tabIndex = result.tabIndex ?? tabIndex
+        outputs.push(steps.length > 1 ? `${label}\n${result.text}` : result.text)
+        continue
+      }
+      if (action.action as string === 'captcha') {
+        if (target === 'chrome') throw new ToolInputError('captcha is for the built-in browser. In Chrome, ask the user to solve it in the Chrome window.')
+        if (ctx.parentId) throw new ToolInputError('Subagents cannot ask the user to solve a CAPTCHA. Report that one is needed.')
+        const targetOf = (value: unknown) => {
+          const { ref, selector } = (value ?? {}) as Record<string, unknown>
+          return { ...(ref !== undefined ? { ref: Number(ref) } : {}), ...(selector ? { selector: String(selector) } : {}) }
+        }
+        const input = targetOf(step.input)
+        const picture = targetOf(step.image)
+        const numbers = [num(step, 'x'), num(step, 'y'), num(step, 'width'), num(step, 'height')]
+        const [x, y, width, height] = numbers
+        const live = step.live === true
+        // A live CAPTCHA can be solved by pressing on it alone.
+        if (!live && !Object.keys(input).length) throw new ToolInputError('captcha needs `input` with a ref or selector, or live:true')
+        if (!Object.keys(picture).length && numbers.some((value) => value === undefined)) throw new ToolInputError('captcha needs `image` with a ref or selector, or `x`, `y`, `width` and `height`')
+        const area = Object.keys(picture).length ? picture : { x: x!, y: y!, width: width!, height: height! }
+        // Live mode is a page prompt: a mirror the user presses on, with the answer box when there is one.
+        const result = live
+          ? await browser.prompt(chatId, tabIndex, {
+              title: question(step).question ?? 'Solve the CAPTCHA',
+              items: [
+                { type: 'image', area, live: true },
+                ...(Object.keys(input).length ? [{ type: 'input' as const, label: 'Characters in the picture', target: input }] : []),
+                { type: 'button', label: Object.keys(input).length ? 'Submit' : 'Done', closes: true }
+              ]
+            }, {
+              show: (prompt, handlers) => ctx.session.requestPrompt(ctx.itemId, prompt, handlers),
+              close: () => ctx.session.closePrompt(ctx.itemId)
+            }, ctx.signal)
+          : await browser.captcha(chatId, tabIndex, {
+              ...question(step),
+              input,
+              image: area
+            }, (login) => ctx.session.requestLogin(ctx.itemId, login), ctx.signal)
         tabIndex = result.tabIndex ?? tabIndex
         outputs.push(steps.length > 1 ? `${label}\n${result.text}` : result.text)
         continue
@@ -405,6 +496,46 @@ function parseQuestions(input: Record<string, unknown>): AskQuestion[] {
       multiSelect: q.multiSelect === true || q.multi_select === true
     }
   })
+}
+
+export const userControlTool: ToolDef = {
+  name: 'RequestUserControl',
+  kind: 'browser',
+  description: 'Full hand-off. Whenever the user asks to take over, control the browser or do something themselves, call it right away with userRequested:true. Otherwise it is the last resort: hand a browser tab to the user for work no form can cover, such as a payment page or a long manual task. In the built-in browser do not use it for sign-ins (Browser login step), CAPTCHAs that fill only part of a page (captcha step, with live:true for clicking or dragging). Do use it for a CAPTCHA or challenge that takes the whole screen. Make it your last tool call, then end your turn with a short reply saying what to do. Under that reply the user gets an Open Browser button, which becomes Continue; pressing Continue resumes you. ',
+  parameters: {
+    type: 'object',
+    properties: {
+      browser: BROWSER_TARGET,
+      tabIndex: { type: 'integer', minimum: 1, description: 'The tab to hand over, from ListTabs. Defaults to the current tab (in Chrome, the newest).' },
+      message: { type: 'string', maxLength: 200, description: 'What the user needs to do, in English, shown with the button.' },
+      userRequested: { type: 'boolean', description: 'True when the user asked to take over. Set it only then.' }
+    },
+    additionalProperties: false
+  },
+  present(input) { return { title: 'Asked you to take over the browser', detail: typeof input.message === 'string' ? oneLine(input.message, 120) : undefined } },
+  async execute(input, ctx) {
+    requireBrowserControl()
+    const target = browserTarget(input)
+    requireChromeControl(target)
+    if (ctx.parentId) throw new ToolInputError('Subagents cannot hand over the browser. Report what the user needs to do.')
+    const index = num(input, 'tabIndex')
+    let tabId: string
+    if (target === 'chrome') {
+      const tabs = chromeBrowser.openTabs()
+      const tab = index === undefined ? tabs.at(-1) : tabs[index - 1]
+      if (!tab) throw new Error('That Chrome tab is not open. Use ListTabs with browser: "chrome".')
+      tabId = tab.id
+    } else {
+      const chatId = ctx.session.team?.chatId ?? ctx.session.id
+      if (input.userRequested !== true) await browser.checkHandOver(chatId, index)
+      tabId = browser.handOver(chatId, index)
+    }
+    const message = typeof input.message === 'string' ? oneLine(input.message.trim(), 200) : ''
+    return {
+      text: 'The user will get an Open Browser button under your reply. End your turn now: reply briefly with what they should do, and call no more tools. You are resumed when they press Continue.',
+      meta: { control: { browser: target, tabId, ...(message ? { message } : {}) } }
+    }
+  }
 }
 
 export const askTool: ToolDef = {

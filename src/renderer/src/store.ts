@@ -115,6 +115,8 @@ interface Prefs {
   modes: Record<string, AgentMode>
   /** Context size last picked per model. */
   context: Record<string, number>
+  /** Set once the user closes the chat overview, so it stays closed until they open it again. */
+  overviewClosed?: boolean
 }
 
 const PREFS_KEY = 'galaxy.prefs'
@@ -183,6 +185,16 @@ function savePrefs(prefs: Prefs): void {
 }
 
 const prefs = loadPrefs()
+
+/** Whether the user closed the chat overview themselves; it then does not open on its own. */
+export function overviewClosedByUser(): boolean {
+  return !!prefs.overviewClosed
+}
+
+export function rememberOverviewState(open: boolean): void {
+  prefs.overviewClosed = !open
+  savePrefs(prefs)
+}
 
 interface State {
   ready: boolean
@@ -805,8 +817,6 @@ export const useStore = create<State>((set, get) => {
           chats: { ...state.chats, [chat.id]: chat },
           items: { ...state.items, [chat.id]: [] },
           activeChatId: chat.id,
-          // A new chat starts with its overview card showing.
-          overviewOpen: true,
           composerText: { ...state.composerText, new: '' },
           composerAttachments: { ...state.composerAttachments, new: [] },
           composerComments: { ...state.composerComments, new: [] },

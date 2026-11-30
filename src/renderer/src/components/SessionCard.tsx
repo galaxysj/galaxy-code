@@ -1,7 +1,7 @@
 import { Bot, LayoutList, SquareTerminal, Camera, File, FileText, GitCommitHorizontal, Globe, ListTodo, Square, Plus } from 'lucide-react'
 import { useEffect, useRef, type ReactNode, useCallback, useState } from 'react'
 import type { Chat, ToolItem, Item } from '@shared/types'
-import { useStore } from '../store'
+import { rememberOverviewState, useStore } from '../store'
 import { IconButton, Spinner, TabFavicon } from './ui'
 import { artifactTitle, isScreenshotArtifact } from '@shared/artifacts'
 import { basename } from '../lib/utils'
@@ -38,7 +38,7 @@ function CardSection({ title, action, children }: { title: string; action?: Reac
 export function OverviewButton(): ReactNode {
   const open = useStore((s) => s.overviewOpen)
   return (
-    <IconButton data-overview-toggle label={open ? 'Hide chat overview' : 'Show chat overview'} active={open} className="no-drag shrink-0" onClick={() => useStore.setState({ overviewOpen: !open })}>
+    <IconButton data-overview-toggle label={open ? 'Hide chat overview' : 'Show chat overview'} active={open} className="no-drag shrink-0" onClick={() => { rememberOverviewState(!open); useStore.setState({ overviewOpen: !open }) }}>
       <LayoutList size={15} />
     </IconButton>
   )
@@ -50,6 +50,7 @@ export function OverviewCard({ chat, right, docked }: { chat: Chat; right: numbe
   useEffect(() => {
     if (docked) return
     const close = (): void => useStore.setState({ overviewOpen: false })
+    // Dismissed from outside or with Escape, not by the user's own toggle, so it still opens by default next time.
     const outside = (event: MouseEvent): void => {
       const node = event.target as HTMLElement
       if (!card.current?.contains(node) && !node.closest('[data-overview-toggle]')) close()
@@ -203,6 +204,11 @@ export function SessionOverview({ chat }: { chat: Chat }): ReactNode {
     void window.galaxy.review.read(root).then((review) => setDirty(review.isRepo ? new Set(review.diffs.map((diff) => (diff.path.startsWith('/') ? diff.path : `${root}/${diff.path}`))) : null)).catch(() => setDirty(null))
   }, [root])
   useEffect(refreshDirty, [refreshDirty, chat.status, items?.length])
+  // Commits made outside the chat remove their files from the list, so it is read again while the card is open.
+  useEffect(() => {
+    const timer = window.setInterval(refreshDirty, 2000)
+    return () => window.clearInterval(timer)
+  }, [refreshDirty])
   // Files this conversation changed, from the edits already in the chat, that are still uncommitted; artifacts do not count.
   const changes = new Set((items ?? []).flatMap((item) => (item.kind === 'tool' && item.status === 'done' ? item.meta?.diffs?.map((diff) => diff.path).filter((path) => !artifactTitle(path) && (!dirty || dirty.has(path))) ?? [] : []))).size
   const [committing, setCommitting] = useState(false)

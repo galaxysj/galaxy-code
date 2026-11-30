@@ -46,6 +46,7 @@ import { SUBSCRIPTION_ACCOUNT } from '@shared/types'
 import type { ModelBrand } from '@shared/models'
 import { ApprovalPrompt } from './ApprovalPrompt'
 import { LoginPrompt } from './LoginPrompt'
+import { PagePromptForm } from './PagePromptForm'
 import { SubscriptionPicker } from './SubscriptionPicker'
 import { AppContextCard } from './AppContextCard'
 import { buildComments, COMMENTS_MARKER, type ComposerComment } from '../lib/comments'
@@ -577,6 +578,7 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
   const approvalId = pendingApproval?.approval?.id
   const onRespond = useCallback((id: string) => setResponded((previous) => new Set([...previous, id])), [])
   const pendingLogin = edit ? undefined : items?.find((item): item is ToolItem => item.kind === 'tool' && item.status === 'awaiting' && !!item.meta?.login)
+  const pagePrompt = edit ? undefined : items?.find((item): item is ToolItem => item.kind === 'tool' && item.status === 'awaiting' && !!item.meta?.prompt)
   const running = chat?.status === 'running' || chat?.status === 'awaiting'
   const projectId = chat?.projectId ?? draft.projectId
   const hasOwnMessage = !chat?.side || (items ?? []).some((item) => item.kind === 'user' && !item.parentId)
@@ -1065,7 +1067,7 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
       {!edit && !chat?.side && (!compact || chat) && (
         <div className="relative mb-1.5 flex min-h-6 items-center gap-1.5 pl-1">
           {/* Everything shrinks and clips to the row. Chips wait while the agent runs; the usage bubble covers the task bar. */}
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-clip py-1.5 -my-1.5 pr-2">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-clip py-1.5 -my-1.5 pl-2 -ml-2 pr-2">
           {!compact && !chat && <ProjectChip chat={chat} />}
           {!followUp && <WorkspaceToggle chat={chat} />}
           {usageBubble && (
@@ -1091,6 +1093,8 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
         <ApprovalPrompt key={approvalId} chatId={chat.id} item={pendingApproval} remaining={approvals.length} onRespond={onRespond} />
       ) : pendingLogin && chat ? (
         <LoginPrompt key={pendingLogin.id} chatId={chat.id} item={pendingLogin} />
+      ) : pagePrompt && chat ? (
+        <PagePromptForm key={pagePrompt.id} chatId={chat.id} item={pagePrompt} />
       ) : <div
         key="message-box"
         ref={messageBox}
@@ -1103,7 +1107,7 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
         className={cn(
-          'composer-swap relative rounded-2xl bg-elev shadow-composer transition-shadow focus-within:shadow-[0_0_0_1px_var(--border-strong),0_8px_24px_rgba(0,0,0,0.16)]',
+          'composer-swap input-shadow relative rounded-2xl bg-elev transition-shadow',
           compact && 'composer-compact',
           dragging && 'shadow-[0_0_0_2px_var(--blue)]!',
           ultra && 'aurora-ring'
@@ -1383,7 +1387,7 @@ function ChatError({ message, onDismiss }: { message: string; onDismiss: () => v
 
 /** Round chips above the box mid-chat: Continue after a stopped turn, and Commit while the folder has uncommitted changes. */
 /** The suggestion bubbles above the message box. */
-const SUGGESTION_CHIP = 'flex h-7.5 min-w-0 items-center gap-1.5 rounded-full bg-elev px-3 text-[12.5px] text-fg shadow-composer transition-colors hover:bg-hover'
+const SUGGESTION_CHIP = 'flex h-7.5 min-w-0 items-center gap-1.5 rounded-full bg-elev px-3 text-[12.5px] text-fg input-shadow transition-colors hover:bg-hover'
 
 function ChatChips({ chat, items }: { chat: Chat; items: Item[] | undefined }): ReactNode {
   const cwd = useStore((s) => chat.worktree?.path ?? s.projects.find((entry) => entry.id === chat.projectId)?.path)
@@ -1398,6 +1402,12 @@ function ChatChips({ chat, items }: { chat: Chat; items: Item[] | undefined }): 
     void window.galaxy.review.state(cwd).then((value) => { if (!cancelled) setGit(value.isRepo ? value : null) }).catch(() => { if (!cancelled) setGit(null) })
     return () => { cancelled = true }
   }, [cwd, idle, chat.updatedAt, recheck])
+  // Commits happen outside the chat too, so the git state is read again every few seconds while idle.
+  useEffect(() => {
+    if (!cwd || !idle) return
+    const timer = window.setInterval(() => setRecheck((value) => value + 1), 2000)
+    return () => window.clearInterval(timer)
+  }, [cwd, idle])
   if (!idle) return null
   const last = (items ?? []).findLast((item) => !item.parentId && (item.kind === 'turn' || item.kind === 'user'))
   const stopped = chat.status === 'error' || last?.kind === 'turn' && !!last.interrupted

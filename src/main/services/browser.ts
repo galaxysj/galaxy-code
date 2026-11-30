@@ -3,11 +3,11 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { dialog, nativeImage, session, WebContentsView, type BrowserWindow, type WebContents } from 'electron'
 import type { Rect } from '@shared/api'
-import type { ToolMeta, BrowserDataKind, BrowserPick, BrowserSearchEngine, BrowserState } from '@shared/types'
+import type { LoginFieldType, PagePrompt, PagePromptInput, PagePromptAnswer, PagePromptBlock, ToolMeta, BrowserDataKind, BrowserPick, BrowserSearchEngine, BrowserState } from '@shared/types'
 import { store } from '../store'
 import { errorMessage, newId, sleep, truncateEnd } from '../util'
 import { formatPageSnapshot, keyEvent, locateScript, SNAPSHOT_SCRIPT, type PageSnapshot } from './browserPage'
-import { clearLoginScript, describeLoginScript, fillLoginScript, loginReadyScript, submitLoginScript, type LoginPageField, type LoginRequest } from './browserLogin'
+import { clearLoginScript, describeLoginScript, elementRectScript, elementTextScript, fillLoginScript, loginReadyScript, submitLoginScript, type LoginPageField, type CaptchaRequest, type CropArea, type LoginRequest, type PromptRequest } from './browserLogin'
 import { agentCursorScript, type CursorUpdate } from './browserCursor'
 
 export interface BrowserAction {
@@ -210,6 +210,11 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string, signal
     signal?.addEventListener('abort', onAbort, { once: true })
     promise.then((v) => { cleanup(); resolve(v) }, (e) => { cleanup(); reject(e) })
   })
+}
+
+export interface AskPage {
+  show(prompt: PagePrompt, handlers: { frames(): Promise<(string | null)[]>; input(index: number, input: PagePromptInput): Promise<void> }): Promise<PagePromptAnswer | null>
+  close(): void
 }
 
 class BrowserService {
@@ -726,7 +731,7 @@ class BrowserService {
     if (!page || (page.protocol !== 'https:' && !(page.protocol === 'http:' && local))) throw new Error('Sign-in needs an https page, or a page on this computer.')
     const found = await this.isolated<{ error?: string; fields: LoginPageField[]; button: string | null }>(describeLoginScript(request))
     if (found.error) throw new Error(found.error)
-    const values = await ask({ origin: page.origin, fields: found.fields.map((field, index) => ({ label: request.fields[index].label, type: field.type })) })
+    const values = await ask({ origin: page.origin, question: request.question, fields: found.fields.map((field, index) => ({ label: request.fields[index].label, type: field.type })) })
     signal?.throwIfAborted()
     if (!values || values.length !== found.fields.length) return { text: 'The user did not sign in. Ask them how to continue.' }
     try {
@@ -765,6 +770,215 @@ class BrowserService {
     signal?.throwIfAborted()
     const now = URL.parse(wc.getURL())
     return { text: `${failed ? 'The sign-in could not be completed.' : 'The user filled in the sign-in form and it was submitted.'} The page is now ${now ? now.origin + now.pathname : 'unknown'}. Take a snapshot to see whether it worked.${this.sealed ? ' evaluate and console are off for this tab until it loads another page.' : ''}` }
+  }
+
+  /** Where a crop is now, in the viewport's CSS pixels. An element is scrolled into view first. */
+  private async areaRect(image: CropArea): Promise<Rect> {
+    let rect: Rect
+    if ('width' in image) {
+      const from = await this.pagePoint(image.x, image.y)
+      const to = await this.pagePoint(image.x + image.width - 1, image.y + image.height - 1)
+      rect = { x: from.x, y: from.y, width: to.x - from.x + 1, height: to.y - from.y + 1 }
+    } else {
+      const found = await this.isolated<Rect | null>(elementRectScript(image))
+      if (!found) throw new Error('The CAPTCHA picture was not found. Take a new snapshot or screenshot.')
+      rect = found
+    }
+    rect = { x: Math.max(0, Math.floor(rect.x)), y: Math.max(0, Math.floor(rect.y)), width: Math.ceil(rect.width), height: Math.ceil(rect.height) }
+    return rect
+  }
+
+  /** A PNG data URL of part of the page. */
+  private async crop(image: CropArea, live = false, limit = { width: 800, height: 600 }): Promise<string> {
+    const rect = await this.areaRect(image)
+    // Only the part that is asked about, not a copy of the whole page.
+    if (!(rect.width >= 10 && rect.height >= 10 && rect.width <= limit.width && rect.height <= limit.height)) throw new Error(`The picture must be between 10x10 and ${limit.width}x${limit.height} CSS pixels.`)
+    // The agent's cursor and glow must not cover the picture. A live prompt hides them once, for all its frames.
+    if (!live) {
+      await this.updateCursor({ action: 'hide' })
+      await sleep(300)
+    }
+    // Never a clipped DevTools capture: it lays the view out as the clip while it shoots, so the tab and its
+    // thumbnail flash between the crop and the whole page. The whole view is shot and cut here instead.
+    const view = await this.isolated<{ width: number; height: number }>('({ width: innerWidth, height: innerHeight })')
+    let whole = this.pageSize ? null : await withTimeout(this.wc.capturePage(undefined, { stayHidden: true, stayAwake: true }), 8000, 'Capture timed out').catch(() => null)
+    if (!whole || whole.isEmpty()) {
+      // A resized page shows scaled down in the panel, so its own pixels come from DevTools.
+      if (!this.wc.debugger.isAttached()) this.wc.debugger.attach('1.3')
+      const shot = (await withTimeout(this.wc.debugger.sendCommand('Page.captureScreenshot', live ? { format: 'jpeg', quality: 70, optimizeForSpeed: true } : { format: 'png' }), live ? 1000 : 8000, 'The picture could not be captured. Show the tab with navigate and background:false, then try again.')) as { data: string }
+      whole = nativeImage.createFromBuffer(Buffer.from(shot.data, 'base64'))
+    }
+    // crop() counts in the units getSize() reports.
+    const size = whole.getSize()
+    const scale = { x: size.width / view.width, y: size.height / view.height }
+    const left = Math.round(rect.x * scale.x)
+    const top = Math.round(rect.y * scale.y)
+    const part = { x: left, y: top, width: Math.min(size.width - left, Math.round(rect.width * scale.x)), height: Math.min(size.height - top, Math.round(rect.height * scale.y)) }
+    if (part.width < 1 || part.height < 1) throw new Error('The picture is outside the visible page.')
+    // A live mirror sends many frames a second, so they go as JPEG, which encodes far faster.
+    const cut = whole.crop(part)
+    const picture = live ? `data:image/jpeg;base64,${cut.toJPEG(75).toString('base64')}` : cut.toDataURL()
+    if (!live) this.showCursor()
+    return picture
+  }
+
+  private async userInput(rect: Rect, event: PagePromptInput): Promise<void> {
+    // Kept inside the picture, so a press cannot reach a part of the page the user was not shown.
+    const along = (start: number, size: number, part: number): number => start + Math.max(0, Math.min(size - 1, (Number(part) || 0) * size))
+    const point = { x: along(rect.x, rect.width, event.x), y: along(rect.y, rect.height, event.y) }
+    const mouse = (type: string, at: { x: number; y: number }, extra: Record<string, unknown> = {}) => this.command('Input.dispatchMouseEvent', { type, ...at, ...extra })
+    if (event.type === 'scroll') return mouse('mouseWheel', point, { deltaX: Number(event.deltaX) || 0, deltaY: Number(event.deltaY) || 0 })
+    const end = event.type === 'drag' ? { x: along(rect.x, rect.width, event.toX), y: along(rect.y, rect.height, event.toY) } : point
+    await mouse('mouseMoved', point)
+    await mouse('mousePressed', point, { button: 'left', buttons: 1, clickCount: 1 })
+    if (event.type === 'drag') {
+      for (let move = 1; move <= 12; move++) {
+        await mouse('mouseMoved', { x: point.x + ((end.x - point.x) * move) / 12, y: point.y + ((end.y - point.y) * move) / 12 }, { button: 'left', buttons: 1 })
+        await sleep(16)
+      }
+    }
+    await mouse('mouseReleased', end, { button: 'left', buttons: 0, clickCount: 1 })
+  }
+
+  /** Why a tab should go to one of the private forms instead of being handed over, or null. */
+  async formFor(): Promise<string | null> {
+    return this.isolated<string | null>(`(() => {
+      const seen = (el) => { const r = el.getBoundingClientRect(); return r.width > 4 && r.height > 4 && getComputedStyle(el).visibility !== 'hidden'; };
+      const any = (selector) => [...document.querySelectorAll(selector)].some(seen);
+      if (any('input[name*="captcha" i], input[id*="captcha" i]')) return 'This page has a typed CAPTCHA. Use the Browser captcha step.';
+      if (any('input[type=password]')) return 'This page asks for a sign-in. Use the Browser login step.';
+      return null;
+    })()`).catch(() => null)
+  }
+
+  private showCursor(): void {
+    void this.updateCursor(this.cursorPosition ? { action: 'show', ...this.cursorPosition } : { action: 'center' })
+  }
+
+  /**
+   * Runs a form the agent composed about this page: crops of it, boxes bound to its fields and buttons that press its
+   * elements, until the user closes it. Passwords are refused, since the page is kept as it is.
+   */
+  async prompt(request: PromptRequest, ask: AskPage, signal?: AbortSignal): Promise<BrowserResult> {
+    this.ensureView()
+    this.setAgentActive(true)
+    const page = URL.parse(this.wc.getURL())
+    if (!page || !/^(https?|file):$/.test(page.protocol)) throw new Error('There is no web page in this tab to ask about.')
+    const blocks: PagePromptBlock[] = []
+    const fields = new Map<number, LoginPageField>()
+    const buttons = new Map<number, string>()
+    const areas = new Map<number, { area: CropArea; live: boolean; last: string | null }>()
+    for (const [index, item] of request.items.entries()) {
+      if (item.type === 'text') blocks.push(item)
+      else if (item.type === 'image') {
+        areas.set(index, { area: item.area, live: item.live, last: null })
+        blocks.push({ type: 'image', label: item.label, live: item.live })
+      } else if (item.type === 'input') {
+        let type: LoginFieldType = 'text'
+        if (item.target) {
+          const found = await this.isolated<{ error?: string; fields: LoginPageField[] }>(describeLoginScript({ fields: [{ ...item.target, label: item.label }] }))
+          if (found.error) throw new Error(`Item ${index + 1}: ${found.error}`)
+          if (found.fields[0].type === 'password') throw new Error('A prompt cannot fill a password field. Use login for passwords.')
+          fields.set(index, found.fields[0])
+          type = found.fields[0].type
+        }
+        blocks.push({ type: 'input', label: item.label, inputType: type, bound: !!item.target })
+      } else {
+        let text: string | undefined
+        if (item.target) {
+          const found = await this.isolated<{ error?: string; button: string | null }>(describeLoginScript({ fields: [], button: item.target }))
+          if (found.error || !found.button) throw new Error(`Item ${index + 1}: the element to press was not found. Take a new snapshot.`)
+          buttons.set(index, found.button)
+          text = await this.isolated<string>(elementTextScript(found.button))
+        }
+        blocks.push({ type: 'button', label: item.label, target: text, closes: item.closes })
+      }
+    }
+    // One capture at a time; a picture that cannot be taken keeps its last frame.
+    let capturing: Promise<(string | null)[]> | null = null
+    const frames = (): Promise<(string | null)[]> => {
+      capturing ??= (async () => {
+        const out: (string | null)[] = blocks.map(() => null)
+        for (const [index, entry] of areas) {
+          if (entry.live || !entry.last) entry.last = await this.crop(entry.area, true, { width: 1400, height: 1000 }).catch(() => entry.last)
+          out[index] = entry.last
+        }
+        return out
+      })().finally(() => { capturing = null })
+      return capturing
+    }
+    // The user's presses on a live picture reach the page one after another.
+    let used = false
+    let queue: Promise<void> = Promise.resolve()
+    const input = (index: number, event: PagePromptInput): Promise<void> => {
+      queue = queue.then(async () => {
+        const entry = areas.get(index)
+        if (!entry?.live || URL.parse(this.wc.getURL())?.origin !== page.origin) return
+        await this.userInput(await this.areaRect(entry.area), event)
+        used = true
+      }).catch(() => {})
+      return queue
+    }
+    const said: string[] = []
+    await this.updateCursor({ action: 'hide' })
+    try {
+      await sleep(300, signal)
+      await frames()
+      for (;;) {
+        const answer = await ask.show({ origin: page.origin, title: request.title, blocks }, { frames, input })
+        await queue
+        signal?.throwIfAborted()
+        if (used) said.push('The user worked the page through the live picture.')
+        used = false
+        if (!answer) return { text: [...said, 'The user cancelled the prompt. Ask them how to continue.'].join('\n') }
+        const pressed = answer.button === undefined ? undefined : blocks[answer.button]
+        if (pressed && pressed.type !== 'button') throw new Error('The prompt answer did not match its buttons.')
+        const inputs = blocks.flatMap((block, index) => (block.type === 'input' ? [{ index, label: block.label }] : []))
+        const bound = inputs.flatMap(({ index }, at) => {
+          const field = fields.get(index)
+          return field && answer.values[at] ? [{ field, value: answer.values[at] }] : []
+        })
+        for (const [at, input] of inputs.entries()) if (!fields.has(input.index) && answer.values[at]) said.push(`The user answered "${input.label}": ${answer.values[at]}`)
+        const button = answer.button === undefined ? undefined : buttons.get(answer.button)
+        if (bound.length || button) {
+          const targets = bound.map((entry) => entry.field)
+          if (URL.parse(this.wc.getURL())?.origin !== page.origin || !(await this.isolated<boolean>(loginReadyScript(targets, button ?? null)))) {
+            return { text: [...said, 'The page changed while the prompt was open, so nothing more was entered or pressed. Take a snapshot.'].join('\n') }
+          }
+          if (targets.length) await this.isolated(fillLoginScript(targets, bound.map((entry) => entry.value)))
+          if (targets.length) said.push(`Filled ${targets.length} page field(s).`)
+          if (button) {
+            await this.isolated(submitLoginScript([], button))
+            await sleep(500, signal)
+            await this.settle(signal, 8000)
+          }
+        }
+        if (pressed) said.push(`The user pressed "${pressed.label}".`)
+        if (!pressed || pressed.closes) return { text: [...said, 'The prompt is closed: the user has done their part. Take a snapshot; if the page still waits for a Confirm, Verify or Continue press, press it now without asking.'].join('\n') }
+      }
+    } finally {
+      ask.close()
+      this.showCursor()
+    }
+  }
+
+  /** Shows the user the CAPTCHA with one box and enters their answer into the page. The agent never solves it. */
+  async captcha(request: CaptchaRequest, ask: Parameters<BrowserService['signIn']>[1], signal?: AbortSignal): Promise<BrowserResult> {
+    this.ensureView()
+    this.setAgentActive(true)
+    const page = URL.parse(this.wc.getURL())
+    if (!page || !/^(https?|file):$/.test(page.protocol)) throw new Error('There is no web page with a CAPTCHA in this tab.')
+    const found = await this.isolated<{ error?: string; fields: LoginPageField[]; button: string | null }>(describeLoginScript({ fields: [{ ...request.input, label: 'CAPTCHA' }] }))
+    if (found.error) throw new Error(found.error)
+    // This prompt keeps the page as it is, so it must never be a way to ask for a password.
+    if (found.fields[0].type === 'password') throw new Error('A CAPTCHA answer cannot go into a password field. Use login for passwords.')
+    const picture = await this.crop(request.image)
+    const values = await ask({ origin: page.origin, question: request.question, fields: [{ label: 'Characters in the picture', type: found.fields[0].type }], image: picture })
+    signal?.throwIfAborted()
+    if (!values || values.length !== 1) return { text: 'The user did not answer the CAPTCHA. Ask them how to continue.' }
+    if (this.wc.getURL() !== page.href || !(await this.isolated<boolean>(loginReadyScript(found.fields, null)))) return { text: 'The page changed while the user was answering, so nothing was filled in. Take a screenshot and ask again.' }
+    await this.isolated(fillLoginScript(found.fields, values))
+    return { text: "The user answered the CAPTCHA and it was filled in. Check the page with a snapshot and press its Confirm or Verify button right away if it is still waiting; the user has done their part, so do not ask them first." }
   }
 
   async act(action: BrowserAction, signal?: AbortSignal): Promise<BrowserResult> {
@@ -1064,8 +1278,46 @@ class BrowserTabs {
     }
   }
 
-  async signIn(chatId: string, tabIndex: number | undefined, request: LoginRequest, ask: Parameters<BrowserService['signIn']>[1], signal?: AbortSignal): Promise<BrowserResult> {
-    if (this.signingIn) throw new Error('Another sign-in is waiting for the user.')
+  signIn(chatId: string, tabIndex: number | undefined, request: LoginRequest, ask: Parameters<BrowserService['signIn']>[1], signal?: AbortSignal): Promise<BrowserResult> {
+    return this.withUser(chatId, tabIndex, (tab) => tab.signIn(request, ask, signal))
+  }
+
+  captcha(chatId: string, tabIndex: number | undefined, request: CaptchaRequest, ask: Parameters<BrowserService['signIn']>[1], signal?: AbortSignal): Promise<BrowserResult> {
+    return this.withUser(chatId, tabIndex, (tab) => tab.captcha(request, ask, signal))
+  }
+
+  prompt(chatId: string, tabIndex: number | undefined, request: PromptRequest, ask: AskPage, signal?: AbortSignal): Promise<BrowserResult> {
+    return this.withUser(chatId, tabIndex, (tab) => tab.prompt(request, ask, signal))
+  }
+
+  private readonly advised = new Set<string>()
+
+  /** Refuses a hand-over once for a page a private form can handle; asked again, it goes through. */
+  async checkHandOver(chatId: string, tabIndex: number | undefined): Promise<void> {
+    const window = this.windowFor(undefined, this.windowForChat(chatId) ?? undefined)
+    const id = tabIndex === undefined ? this.currentTab(window) : this.tabIds(window)[tabIndex - 1]
+    if (!id) return
+    const tab = this.get(id, window)
+    const key = `${id} ${tab.state().url}`
+    if (this.advised.has(key)) return
+    const advice = await tab.formFor()
+    if (!advice) return
+    this.advised.add(key)
+    throw new Error(`${advice} Hand the tab over only if that step fails or the user asked to do it by hand; calling this again then works.`)
+  }
+
+  /** The tab to hand to the user, kept in the background until they open it. */
+  handOver(chatId: string, tabIndex: number | undefined): string {
+    const window = this.windowFor(undefined, this.windowForChat(chatId) ?? undefined)
+    const id = tabIndex === undefined ? this.currentTab(window) : this.tabIds(window)[tabIndex - 1]
+    if (!id) throw new Error(`No browser tab at index ${tabIndex}. Use ListTabs to find it.`)
+    this.registerTab(chatId, id, true)
+    return id
+  }
+
+  /** Shows a tab and keeps agents off the browser while the user completes something on it. */
+  private async withUser(chatId: string, tabIndex: number | undefined, run: (tab: BrowserService) => Promise<BrowserResult>): Promise<BrowserResult> {
+    if (this.signingIn) throw new Error('Another request is waiting for the user.')
     const window = this.windowFor(undefined, this.windowForChat(chatId) ?? undefined)
     const id = tabIndex === undefined ? this.currentTab(window) : this.tabIds(window)[tabIndex - 1]
     if (!id) throw new Error(`No browser tab at index ${tabIndex}. Use ListTabs to find it.`)
@@ -1073,11 +1325,11 @@ class BrowserTabs {
     const owners = this.agentOwners.get(id) ?? new Set<string>()
     owners.add(chatId)
     this.agentOwners.set(id, owners)
-    // The user is asked to sign in to this page, so it is shown.
-    this.registerTab(chatId, id, false)
+    // The user answers in the message box, so the tab stays where it is and nothing opens on its own.
+    this.registerTab(chatId, id, true)
     this.signingIn = true
     try {
-      const result = await tab.signIn(request, ask, signal)
+      const result = await run(tab)
       return { ...result, tabId: id, tabIndex: this.tabIds(window).indexOf(id) + 1 }
     } finally {
       this.signingIn = false
@@ -1085,14 +1337,14 @@ class BrowserTabs {
   }
 
   async act(chatId: string, action: BrowserAction, signal?: AbortSignal): Promise<BrowserResult> {
-    if (this.signingIn) throw new Error('The user is signing in. The built-in browser is unavailable to agents until they finish.')
+    if (this.signingIn) throw new Error('The user is filling in the page. The built-in browser is unavailable to agents until they finish.')
     if (action.action === 'create') {
-      action = { ...action, action: 'navigate', url: action.url || 'about:blank', tabIndex: undefined, background: action.background ?? false }
+      action = { ...action, action: 'navigate', url: action.url || 'about:blank', tabIndex: undefined, background: action.background ?? true }
     }
     const window = this.windowFor(undefined, this.windowForChat(chatId) ?? undefined)
     if (action.action === 'tabs') {
       const tabs = this.listTabs(window).map(({ title, url, tabIndex }) => ({ tabIndex, title, url }))
-      return { text: tabs.length ? JSON.stringify(tabs) : 'No open browser tabs. Call Browser with action "create" and the requested url to open one now. Use background:false to show it to the user.' }
+      return { text: tabs.length ? JSON.stringify(tabs) : 'No open browser tabs. Call Browser with action "create" and the requested url to open one now. Use background:false only if the user asked to see it.' }
     }
     if (action.action === 'navigate' && !action.url) throw new Error('url is required for navigate.')
     if (action.background !== undefined && typeof action.background !== 'boolean') throw new Error('background must be true or false.')
