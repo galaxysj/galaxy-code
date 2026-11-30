@@ -38,6 +38,12 @@ No automated test suite, test script, or coverage threshold is currently configu
 
 History uses short, informal subjects such as `Add icon to worked for Ns log`; no enforced commit convention is evident. Prefer concise, imperative subjects describing one focused change.
 
+Unless the user asks for another branch, commit directly on `main`. Each change gets exactly one commit.
+
+## Language
+
+Use English only in this repository: code, comments, UI text, docs, commit messages, PR text and agent prompts. Do not write text in any other language.
+
 PRs should explain the problem, resulting behavior, validation performed, and remaining limitations. Link relevant issues and include screenshots for UI changes. Keep generated artifacts and credentials out of commits.
 
 ## Security & Configuration
