@@ -17,6 +17,7 @@ import {
   askTool,
   browserTool,
   listTabsTool,
+  userControlTool,
   imageGenerationTool,
   memoryTool,
   openTool,
@@ -110,6 +111,7 @@ export const ALL_TOOLS: ToolDef[] = [
   computerTool,
   agentTool,
   listTabsTool,
+  userControlTool,
   messageTool,
   askTool,
   presentTool,
@@ -119,7 +121,7 @@ export const ALL_TOOLS: ToolDef[] = [
 ]
 
 /** Tools Galaxy Code lends to account CLIs. */
-export const BRIDGE_TOOLS: ToolDef[] = [agentTool, messageTool, editTool, lintTool, waitTool, eventTool, browserTool, computerTool, listTabsTool, askTool, presentTool, openTool, memoryTool, imageGenerationTool]
+export const BRIDGE_TOOLS: ToolDef[] = [agentTool, messageTool, editTool, lintTool, waitTool, eventTool, browserTool, computerTool, listTabsTool, userControlTool, askTool, presentTool, openTool, memoryTool, imageGenerationTool]
 
 /** Where a chat keeps its artifacts: in the user's home, never inside the project. */
 export const artifactsDir = (chatId: string): string => join(homedir(), '.galaxy', chatId, 'artifacts')

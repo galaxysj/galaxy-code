@@ -8,6 +8,7 @@ import { listShells, runningShellCount, stopShells } from './tools/shell'
 import { IPC_CHAT_EVENT, IPC_INVOKE, IPC_UI_EVENT, type Rect } from '@shared/api'
 import { resolveImageModels, resolveModels, type ProviderId } from '@shared/catalog'
 import type {
+  PagePromptInput, PagePromptAnswer,
   AccountId,
   Attachment,
   Bootstrap,
@@ -337,6 +338,11 @@ export function registerIpc(getWindow: () => BrowserWindow | null, getWindows: (
     'chats.approve': (chatId: string, approvalId: string, decision: 'allow' | 'allow-session' | 'deny', note?: string) =>
       manager.approve(chatId, approvalId, decision, note),
     'chats.answer': (chatId: string, itemId: string, answers: Record<string, string> | null) => manager.answer(chatId, itemId, answers),
+    'chats.answerPrompt': (chatId: string, itemId: string, answer: PagePromptAnswer | null) =>
+      manager.answerPrompt(chatId, itemId, answer && { ...(Number.isInteger(answer.button) ? { button: answer.button } : {}), values: Array.isArray(answer.values) ? answer.values.map(String) : [] }),
+    'chats.promptFrames': (chatId: string, itemId: string) => manager.promptFrames(chatId, itemId),
+    'chats.promptInput': (chatId: string, itemId: string, index: number, input: PagePromptInput) => manager.promptInput(chatId, itemId, Number(index), input),
+    'chats.continueControl': (chatId: string, itemId: string) => manager.continueControl(chatId, itemId),
     'chats.login': (chatId: string, itemId: string, values: string[] | null) => manager.login(chatId, itemId, Array.isArray(values) ? values.map(String) : null),
     'chats.unqueue': (chatId: string, messageId: string) => manager.unqueue(chatId, messageId),
     'chats.revert': (chatId: string, itemId: string, messageOnly?: boolean) => manager.revert(chatId, itemId, messageOnly === true),

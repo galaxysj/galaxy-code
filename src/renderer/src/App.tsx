@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } 
 import { hasModelKey } from '@shared/catalog'
 import type { Chat } from '@shared/types'
 import { cn, formatTokens, tildify } from './lib/utils'
-import { useActiveChat, useStore } from './store'
+import { overviewClosedByUser, useActiveChat, useStore } from './store'
 import { Composer } from './components/Composer'
 import { SettingsPage } from './components/Settings'
 import { AttachmentPreview } from './components/AttachmentPreview'
@@ -180,6 +180,8 @@ export function App(): ReactNode {
     void init()
   }, [init])
 
+  }, [])
+
   useEffect(() => {
     let frame = 0
     const resize = (): void => {
@@ -218,6 +220,12 @@ export function App(): ReactNode {
   // The chat keeps its width and only slides left, so the card needs that much room beside the column.
   const besideColumn = viewport.width - (sidebarOpen ? sidebarWidth : 0) - panelSpace - CHAT_COLUMN_WIDTH
   const overviewDocked = overviewOpen && besideColumn >= OVERVIEW_WIDTH
+  const roomForOverview = besideColumn >= OVERVIEW_WIDTH
+  // The overview opens on its own only where it fits beside the chat, and stays shut once the user has closed it.
+  useEffect(() => {
+    if (!chat) return
+    useStore.setState({ overviewOpen: roomForOverview && !overviewClosedByUser() })
+  }, [chat?.id, roomForOverview])
   const chatShift = overviewDocked ? Math.max(0, OVERVIEW_WIDTH - besideColumn / 2) : 0
 
   if (!ready) {

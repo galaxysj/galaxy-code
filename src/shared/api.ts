@@ -1,5 +1,6 @@
 import type { ProviderId } from './catalog'
 import type {
+  PagePromptInput, PagePromptAnswer,
   AccountId,
   AnalyticsRow,
   UsageReport,
@@ -117,6 +118,14 @@ export interface GalaxyApi {
     markRead(chatId: string): Promise<void>
     /** Sends what the user typed into a sign-in form to the page; null cancels. */
     login(chatId: string, itemId: string, values: string[] | null): Promise<void>
+    /** What the user did with a page prompt; null cancels it. */
+    answerPrompt(chatId: string, itemId: string, answer: PagePromptAnswer | null): Promise<void>
+    /** The prompt's pictures as data URLs, one entry per block, null for other blocks. */
+    promptFrames(chatId: string, itemId: string): Promise<(string | null)[]>
+    /** A click, drag or scroll on a live picture, passed to the page. */
+    promptInput(chatId: string, itemId: string, index: number, input: PagePromptInput): Promise<void>
+    /** Resumes the agent after the user used a tab it handed over. */
+    continueControl(chatId: string, itemId: string): Promise<void>
     approve(chatId: string, approvalId: string, decision: 'allow' | 'allow-session' | 'deny', note?: string): Promise<void>
     answer(chatId: string, itemId: string, answers: Record<string, string> | null): Promise<void>
     unqueue(chatId: string, messageId: string): Promise<void>

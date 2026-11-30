@@ -1,5 +1,6 @@
 import { isAcpAutoSelected, accountEnabled, usesGalaxyTools, findModel, normalizeEffort, resolveModels } from '@shared/catalog'
 import {
+  PagePromptInput, PagePromptAnswer,
   ACCOUNT_LABELS,
   ACP_ACCOUNTS,
   SUBSCRIPTION_ACCOUNT,
@@ -233,6 +234,30 @@ class ChatManager {
 
   login(chatId: string, itemId: string, values: string[] | null): void {
     this.sessions.get(chatId)?.resolveLogin(itemId, values)
+  }
+
+  answerPrompt(chatId: string, itemId: string, answer: PagePromptAnswer | null): void {
+    this.sessions.get(chatId)?.resolvePrompt(itemId, answer)
+  }
+
+  promptFrames(chatId: string, itemId: string): Promise<(string | null)[]> {
+    return this.sessions.get(chatId)?.promptFrames(itemId) ?? Promise.resolve([])
+  }
+
+  promptInput(chatId: string, itemId: string, index: number, input: PagePromptInput): Promise<void> {
+    return this.sessions.get(chatId)?.promptInput(itemId, index, input) ?? Promise.resolve()
+  }
+
+  /** The user is done with a tab the agent handed over: the agent resumes on a message the user does not see. */
+  continueControl(chatId: string, itemId: string): void {
+    const session = this.session(chatId)
+    const item = session.item<ToolItem>(itemId)
+    const control = item?.meta?.control
+    if (session.controller || !item || !control || control.done) return
+    session.update<ToolItem>(itemId, { meta: { ...item.meta, control: { ...control, done: true } } })
+    const asked = [...session.doc.items].reverse().find((entry): entry is UserItem => entry.kind === 'user' && !entry.event && !entry.parentId)
+    const where = control.browser === 'chrome' ? 'Google Chrome' : 'the built-in browser'
+    void this.runTurn(session, `<user_control_returned>\nThe user used the tab you handed over in ${where} and pressed Continue. Take a snapshot to see its current state. If they filled something in or solved a CAPTCHA and the page still waits for a Confirm, Verify or Continue press, press it right away without asking. Then carry on with the task.\n</user_control_returned>`, [], undefined, { event: 'Continue', mode: asked?.mode })
   }
 
   unqueue(chatId: string, messageId: string): void {

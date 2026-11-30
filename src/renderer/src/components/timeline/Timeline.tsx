@@ -1,5 +1,7 @@
+import { ClampedText, ScrolledContext } from '../ClampedText'
+import { UserControl } from './UserControl'
 import { AppWindow, ArrowDown, ChevronRight, CircleAlert, CircleStop, Clock, File as FileIcon, FileText, GitCommitHorizontal, Globe, Info, MessageCircle, MessageSquareText, Monitor, Package, Plug, Redo2, SquareTerminal, Undo2 } from 'lucide-react'
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { AssistantItem, Chat, FileDiff, Item, MentionChip, NoticeItem, ReasoningItem, ToolItem, TurnItem, UserItem } from '@shared/types'
 import { basename, cn, formatBytes, formatDuration, plural, relativeTo } from '../../lib/utils'
 import { COMMENTS_MARKER } from '../../lib/comments'
@@ -118,7 +120,7 @@ const UserMessage = memo(function UserMessage({ item, chatId }: { item: UserItem
       )}
       {item.mode && <div className="mb-1 text-[11.5px] font-medium text-subtle">{item.mode === 'plan' ? 'Plan mode' : item.mode === 'multitask' ? 'Multitask mode' : 'Ask mode'}</div>}
       {item.plan ? (
-        <div role="button" tabIndex={0} title="Open the plan" onClick={() => openFile(item.plan!)} onKeyDown={(event) => { if (event.key === 'Enter') openFile(item.plan!) }} className="-mx-2.5 flex flex-col self-stretch rounded-xl bg-elev py-2 pl-2.5 pr-1.5 text-left shadow-[0_0_0_1px_var(--border)]">
+        <div role="button" tabIndex={0} title="Open the plan" onClick={() => openFile(item.plan!)} onKeyDown={(event) => { if (event.key === 'Enter') openFile(item.plan!) }} className="-mx-2.5 flex flex-col self-stretch rounded-xl bg-elev py-2 pl-2.5 pr-1.5 text-left bubble-ring">
           <div className="flex items-center gap-2">
             <FileText size={14} className="shrink-0" style={{ color: 'var(--orange)' }} />
             <span className="shrink-0 text-[13.5px] font-medium text-fg">Build plan</span>
@@ -134,9 +136,11 @@ const UserMessage = memo(function UserMessage({ item, chatId }: { item: UserItem
           </div>
         </div>
       ) : shownText && (
-        <div className="-mx-2.5 flex items-start gap-2 self-stretch rounded-xl bg-elev py-2 pl-2.5 pr-1.5 shadow-[0_0_0_1px_var(--border)]">
-          <div className="selectable min-w-0 flex-1 whitespace-pre-wrap break-words text-[14.7px] leading-[1.55] text-fg">
-            <MessageText text={shownText} mentions={item.mentions} />
+        <div className="-mx-2.5 flex items-start gap-2 self-stretch rounded-xl bg-elev py-2 pl-2.5 pr-1.5 bubble-ring">
+          <div className="selectable min-w-0 flex-1 whitespace-pre-wrap break-words text-[14.7px] text-fg">
+            <ClampedText contentKey={shownText} lineHeight={22.8} lines={4} scrolledLines={1}>
+              <MessageText text={shownText} mentions={item.mentions} />
+            </ClampedText>
           </div>
           {item.revertible && idle && (
             <IconButton label="Revert to before this message" size="sm" disabled={busy} onClick={() => revert()} className="shrink-0 text-subtle">
@@ -198,10 +202,10 @@ function RevertedEditor({ chat }: { chat: Chat }): ReactNode {
   )
 }
 
-const AssistantMessage = memo(function AssistantMessage({ item, root }: { item: AssistantItem; root: string | null }): ReactNode {
+const AssistantMessage = memo(function AssistantMessage({ item, root, tight }: { item: AssistantItem; root: string | null; tight?: boolean }): ReactNode {
   if (!item.text.trim()) return null
   return (
-    <div className="py-1.5">
+    <div className={tight ? 'pt-1.5' : 'py-1.5'}>
       <Markdown text={item.text} root={root} className="text-[16.2px]!" />
     </div>
   )
@@ -434,7 +438,8 @@ function Blocks({ blocks, ctx, running = false, stickyMessages = false }: { bloc
             if (item.event) return null
             return <UserMessage key={item.id} item={item} chatId={ctx.chatId} />
           case 'assistant':
-            return <AssistantMessage key={item.id} item={item} root={ctx.root} />
+            if (ctx.handOver?.after !== item.id) return <AssistantMessage key={item.id} item={item} root={ctx.root} />
+            return <Fragment key={item.id}><AssistantMessage item={item} root={ctx.root} tight />{ctx.handOver.node}</Fragment>
           case 'tool':
             return <ToolBlock key={item.id} item={item} ctx={ctx} />
           case 'notice':
@@ -556,6 +561,7 @@ export function Timeline({ chat, items, root }: TimelineProps): ReactNode {
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const [atBottom, setAtBottom] = useState(true)
+  const [scrolled, setScrolled] = useState(false)
   const compact = useStore((s) => s.settings.toolDensity === 'compact')
   const fold = useStore((s) => s.settings.foldWork !== false)
   const homeDir = useStore((s) => s.homeDir)
@@ -590,6 +596,12 @@ export function Timeline({ chat, items, root }: TimelineProps): ReactNode {
   }, [items, chat.id, root, compact])
 
   const blocks = useMemo(() => buildBlocks(top, items, true, compact, fold), [top, items, compact, fold])
+  // A tab handed over in the latest turn, once that turn has ended.
+  const handOver = chat.status === 'running' || chat.status === 'awaiting' ? undefined : items
+    .slice(items.findLastIndex((item) => item.kind === 'user' && !item.parentId) + 1)
+    .findLast((item): item is ToolItem => item.kind === 'tool' && !item.parentId && item.status === 'done' && !!item.meta?.control && !item.meta.control.done)
+  // The reply the button sits under: the last one written after the hand-over.
+  const answerId = handOver && items.slice(items.indexOf(handOver) + 1).findLast((item) => item.kind === 'assistant' && !item.parentId && !!item.text.trim())?.id
 
   const onScroll = useCallback(() => {
     const el = scroller.current
@@ -597,6 +609,7 @@ export function Timeline({ chat, items, root }: TimelineProps): ReactNode {
     const near = el.scrollHeight - el.scrollTop - el.clientHeight < 60
     stick.current = near
     setAtBottom(near)
+    setScrolled(el.scrollTop > 0)
   }, [])
 
   // Follow new content only while the reader is already at the bottom.
@@ -619,8 +632,10 @@ export function Timeline({ chat, items, root }: TimelineProps): ReactNode {
   return (
     <div className="relative min-h-0 flex-1">
       <div ref={scroller} onScroll={onScroll} className="h-full overflow-y-auto">
+        <ScrolledContext.Provider value={scrolled}>
         <div className="chat-column mx-auto w-full max-w-[780px] px-6 pb-10 pt-4">
-          <Blocks blocks={blocks} ctx={ctx} running={chat.status === 'running'} stickyMessages />
+          <Blocks blocks={blocks} ctx={handOver && answerId ? { ...ctx, handOver: { after: answerId, node: <UserControl key={handOver.id} chatId={chat.id} item={handOver} /> } } : ctx} running={chat.status === 'running'} stickyMessages />
+          {handOver && !answerId && <UserControl key={handOver.id} chatId={chat.id} item={handOver} />}
           {chat.resumeAfter && chat.status !== 'running' && (
             <div className="flex items-center gap-3 py-4 text-[12px] text-subtle">
               <div className="h-px flex-1 bg-line" />
@@ -631,6 +646,7 @@ export function Timeline({ chat, items, root }: TimelineProps): ReactNode {
           {chat.reverted && chat.status !== 'running' && <RevertedEditor key={chat.reverted.text} chat={chat} />}
           {chat.status === 'running' && (!expand ? status !== null && <WorkingIndicator since={chat.runStartedAt ?? lastUser?.ts ?? Date.now()} status={status} /> : (!hasActivity || chat.compacting) && <WorkingIndicator since={chat.runStartedAt ?? lastUser?.ts ?? Date.now()} status={chat.compacting ? status ?? undefined : undefined} />)}
         </div>
+        </ScrolledContext.Provider>
       </div>
       {!atBottom && (
         <button

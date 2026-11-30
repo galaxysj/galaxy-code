@@ -2,6 +2,8 @@ import { app } from 'electron'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import type {
+  PagePrompt,
+  PagePromptInput, PagePromptAnswer,
   ToolMeta,
   AgentMode,
   ApprovalRequest,
@@ -49,6 +51,14 @@ export type NewItem<T extends Item> = T extends Item ? Omit<T, 'id' | 'ts'> & { 
 type Emit = (event: ChatEvent) => void
 type EmitUi = (event: UiEvent) => void
 
+/** What an open page prompt can do besides being answered. */
+export interface PagePromptHandlers {
+  /** Its pictures as data URLs, one entry per block. */
+  frames(): Promise<(string | null)[]>
+  /** Passes a click, drag or scroll on a live picture to the page. */
+  input(index: number, input: PagePromptInput): Promise<void>
+}
+
 /** Live state of one chat: its timeline, pending prompts, and the run in flight. */
 export class Session {
   team: AgentTeam | null = null
@@ -68,6 +78,7 @@ export class Session {
   private approvals = new Map<string, { itemId: string; resolve: (decision: ApprovalDecision) => void }>()
   private answers = new Map<string, (answers: Record<string, string> | null) => void>()
   private logins = new Map<string, (values: string[] | null) => void>()
+  private prompts = new Map<string, PagePromptHandlers & { answer(answer: PagePromptAnswer | null): void }>()
   private deltaBuffer = new Map<string, { itemId: string; field: 'text' | 'output'; delta: string; offset: number }>()
   private deltaTimer: NodeJS.Timeout | null = null
   private scratchDir: string | null = null
@@ -292,11 +303,46 @@ export class Session {
     this.logins.get(itemId)?.(values)
   }
 
+  /** Shows a page prompt and waits for one press. The prompt stays up until `closePrompt`; `frames` supplies its pictures. */
+  requestPrompt(itemId: string, prompt: PagePrompt, handlers: PagePromptHandlers): Promise<PagePromptAnswer | null> {
+    const item = this.item<ToolItem>(itemId)
+    this.update<ToolItem>(itemId, { status: 'awaiting', meta: { ...(item?.meta ?? {}), prompt } })
+    this.setStatus('awaiting')
+    return new Promise((resolve) => {
+      this.prompts.set(itemId, {
+        ...handlers,
+        answer: (answer) => {
+          this.prompts.delete(itemId)
+          resolve(answer)
+        }
+      })
+    })
+  }
+
+  closePrompt(itemId: string): void {
+    const item = this.item<ToolItem>(itemId)
+    if (item?.meta?.prompt) this.update<ToolItem>(itemId, { status: 'running', meta: { ...item.meta, prompt: undefined } })
+    if (this.running && this.approvals.size === 0 && this.answers.size === 0 && this.logins.size === 0 && this.prompts.size === 0) this.setStatus('running')
+  }
+
+  resolvePrompt(itemId: string, answer: PagePromptAnswer | null): void {
+    this.prompts.get(itemId)?.answer(answer)
+  }
+
+  promptFrames(itemId: string): Promise<(string | null)[]> {
+    return this.prompts.get(itemId)?.frames() ?? Promise.resolve([])
+  }
+
+  promptInput(itemId: string, index: number, input: PagePromptInput): Promise<void> {
+    return this.prompts.get(itemId)?.input(index, input) ?? Promise.resolve()
+  }
+
   /** Releases everything waiting on the user, used when a run is stopped. */
   cancelPending(): void {
     for (const pending of [...this.approvals.values()]) pending.resolve({ allowed: false, note: 'Stopped by user' })
     for (const resolve of [...this.answers.values()]) resolve(null)
     for (const resolve of [...this.logins.values()]) resolve(null)
+    for (const pending of [...this.prompts.values()]) pending.answer(null)
   }
 
   /** Marks anything still live as finished so the UI stops spinning. */

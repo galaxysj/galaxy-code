@@ -56,6 +56,8 @@ export interface TimelineContext {
   /** Id of the newest task list, the only one drawn in full. */
   latestTaskId: string | null
   renderBlocks(items: Item[]): ReactNode
+  /** Controls drawn directly under one assistant message. */
+  handOver?: { after: string; node: ReactNode }
 }
 
 const KIND_ICON: Record<ToolKind, typeof Wrench> = {
