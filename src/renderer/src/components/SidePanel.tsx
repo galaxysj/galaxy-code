@@ -2,7 +2,8 @@ import { artifactTitle, isDocumentArtifact, isScreenshotArtifact, isTasksArtifac
 import { TaskMark } from './TaskMark'
 import { DesktopPane } from './DesktopPane'
 import { BrowserDesign } from './BrowserDesign'
-import { NewTabPage, type NewTabTool } from './NewTabPage'
+import type { NewTabTool } from './NewTabPage'
+import { StartPage } from './StartPage'
 import { VisualViewBody } from './VisualView'
 import hljs from 'highlight.js/lib/common'
 import { unavailableAccounts } from '@shared/catalog'
@@ -28,6 +29,7 @@ import {
   FolderOpen,
   Globe,
   Hammer,
+  Layers,
   ListTodo,
   MessageSquareDiff,
   MessageSquarePlus,
@@ -45,12 +47,12 @@ import {
   SquareDashed,
   SquareTerminal,
   AppWindow,
-  MoreHorizontal,
   RotateCw,
   Scaling,
+  Search,
   X
 } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { FileView, FileDiff } from '@shared/types'
 import type { ReviewCommit } from '@shared/api'
@@ -67,14 +69,118 @@ import { CodeEditor, InlineEditBox } from './CodeEditor'
 import { InlineModel, usableUtilityModels } from '@shared/models'
 import { CloseSideChatDialog, SideChatPane } from './SideChat'
 import { cleanError } from './Settings'
-import { addComment } from '../lib/comments'
+import { addComment, requestSend } from '../lib/comments'
+import { MARKUP_TOOLS, PageMarkup, type MarkupTool } from './PageMarkup'
 import { CommentBox, CommentableImage, CommentFloat, SelectionComment, type SelectionPoint } from './CommentBox'
 import { isInstant, runGitCommand } from '../lib/gitCommands'
-import type { BrowserPick, GitCommand, WorktreeMergeStrategy, WorktreeStatus } from '@shared/types'
+import type { BrowserPick, BrowserPin, GitCommand, WorktreeMergeStrategy, WorktreeStatus } from '@shared/types'
 
 // Browser
 
 const BLANK_BROWSER = { url: '', title: '', loading: false, canGoBack: false, canGoForward: false, agentActive: false }
+
+/** Opens the active chat's artifact list in the side panel, reusing an open one. */
+export function openArtifactsTab(): void {
+  const store = useStore.getState()
+  // Before the chat has started there is no chat yet; the tab then shows its empty state.
+  const chatId = store.activeChatId ?? ''
+  const existing = store.panelTabs.find((tab) => tab.type === 'artifacts' && tab.chatId === chatId)
+  if (existing) store.setPanel(true, existing.id)
+  else store.addPanelTab({ id: `artifacts:${crypto.randomUUID()}`, type: 'artifacts', title: 'Artifacts', chatId })
+}
+
+/** Set just before Browser is picked from a menu, so the next blank tab opens on its search screen and not the tool grid. */
+let browseNext = false
+export function openBrowserNext(): void { browseNext = true }
+
+const RECENT_PAGES_KEY = 'galaxy.recentPages'
+type RecentPage = { url: string; title: string; favicon?: string }
+
+function readRecentPages(): RecentPage[] {
+  try { return JSON.parse(localStorage.getItem(RECENT_PAGES_KEY) ?? '[]') as RecentPage[] } catch { return [] }
+}
+
+/** Remembers the pages opened in the built-in browser, newest first, for a blank tab to offer again. */
+function rememberPage(page: RecentPage): void {
+  if (!/^https?:/i.test(page.url)) return
+  const next = [page, ...readRecentPages().filter((entry) => entry.url !== page.url)].slice(0, 8)
+  localStorage.setItem(RECENT_PAGES_KEY, JSON.stringify(next))
+}
+
+/** A blank browser tab: a search box in the middle and the pages opened lately. */
+function BlankBrowser({ tabId }: { tabId: string }): ReactNode {
+  const [query, setQuery] = useState('')
+  const [recent] = useState(readRecentPages)
+  const open = (value: string): void => {
+    const text = value.trim()
+    if (text) void window.galaxy.browser.navigate(text, tabId).catch((error) => useStore.getState().notify(String(error), 'error'))
+  }
+  return (
+    <StartPage
+      autoFocus
+      placeholder="Type a web address or search"
+      query={query}
+      onQuery={setQuery}
+      onEnter={() => open(query)}
+      listTitle="Recently opened"
+      items={recent.map((page) => ({ key: page.url, icon: <TabFavicon src={page.favicon} />, label: page.title || page.url, hint: page.url.replace(/^https?:\/\/(www\.)?/i, ''), title: page.url, onClick: () => open(page.url) }))}
+      empty="Pages you open here are listed for next time."
+    />
+  )
+}
+
+/** Every artifact of the chat, in the same start layout as the other tools, filtered by the search box. */
+function ArtifactsPane({ chatId }: { chatId: string }): ReactNode {
+  const openFile = useStore((s) => s.openFile)
+  const activity = useStore((s) => s.items[chatId]?.length)
+  const [files, setFiles] = useState<{ path: string; title: string | null }[]>([])
+  const [query, setQuery] = useState('')
+  useEffect(() => { if (chatId) void window.galaxy.files.artifacts(chatId).then(setFiles).catch(() => setFiles([])) }, [chatId, activity])
+  const needle = query.trim().toLowerCase()
+  const shown = files.filter((file) => !needle || `${file.title ?? ''} ${file.path}`.toLowerCase().includes(needle))
+  return (
+    <StartPage
+      placeholder="Search artifacts…"
+      query={query}
+      onQuery={setQuery}
+      onEnter={() => { if (shown[0]) openFile(shown[0].path) }}
+      actions={[{ icon: <MessagesSquare size={14} />, label: 'Ask for a new artifact', onClick: () => document.querySelector<HTMLTextAreaElement>('.composer-input textarea')?.focus() }]}
+      listTitle="Artifacts"
+      items={shown.map((file) => {
+        const kind = artifactTitle(file.path)
+        const Icon = kind === 'Plan' ? FileText : kind === 'Task' ? ListTodo : isScreenshotArtifact(file.path) ? Camera : isVisualArtifact(file.path) ? Eye : FileIcon
+        return { key: file.path, icon: <Icon size={14} />, label: file.title ?? kind ?? basename(file.path), title: file.path, onClick: () => openFile(file.path) }
+      })}
+      empty={needle ? 'No artifacts match.' : 'Artifacts the agent makes in this chat appear here.'}
+    />
+  )
+}
+
+/** The notes collected for the next message, numbered as their pins are, with a way to drop them all. */
+function EditsList({ onDone }: { onDone(): void }): ReactNode {
+  const key = useStore((s) => s.activeChatId ?? 'new')
+  const comments = useStore((s) => s.composerComments[key]) ?? []
+  const label = (comment: (typeof comments)[number]): string => {
+    const selector = /selector ([^;]+)/.exec(comment.detail ?? '')?.[1]
+    const name = selector ? (selector.split(' > ').pop() ?? '').replace(/:nth-of-type\(\d+\)/, '') : comment.source
+    const text = (comment.quote ?? comment.note).replace(/\s+/g, ' ').trim()
+    return text ? `${name} "${text}"` : name
+  }
+  return (
+    <>
+      <div className="flex h-8 items-center justify-between px-2 text-[12.5px] text-subtle">
+        <span>{plural(comments.length, 'edit')}</span>
+        <button type="button" onClick={() => { useStore.getState().setComposerComments(key, []); onDone() }} className="rounded-md px-1.5 py-0.5 transition-colors hover:bg-hover hover:text-fg">Clear All</button>
+      </div>
+      {comments.map((comment, index) => (
+        <div key={comment.id} title={comment.note} className="flex h-8 min-w-0 items-center gap-2 rounded-lg px-2 text-[13px] text-fg hover:bg-hover">
+          <span className="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-[5px] bg-[var(--comment)] px-1 text-[11px] font-semibold text-white">{index + 1}</span>
+          <span className="min-w-0 truncate">{label(comment)}</span>
+        </div>
+      ))}
+    </>
+  )
+}
 
 function BrowserPane({ visible, tabId, root }: { visible: boolean; tabId: string; root: string | null }): ReactNode {
   const state = useStore((s) => s.browserStates[tabId] ?? BLANK_BROWSER)
@@ -82,19 +188,28 @@ function BrowserPane({ visible, tabId, root }: { visible: boolean; tabId: string
   const [address, setAddress] = useState(state.url)
   const [editing, setEditing] = useState(false)
   const hasPage = state.url !== ''
-  const showNewTabPage = useStore((s) => s.settings.newUi) && !hasPage
+  useEffect(() => { if (hasPage && !state.loading) rememberPage({ url: state.url, title: state.title, favicon: state.favicon }) }, [hasPage, state.url, state.title, state.favicon, state.loading])
+  // A blank tab shows the tool grid until Browser is picked there, which brings up the address bar.
+  const [browsing, setBrowsing] = useState(() => { const value = browseNext; browseNext = false; return value })
+  const showNewTabPage = !hasPage && !browsing
   const popoverShown = usePopoverShown()
   // A still of the page, shown in place of the native view while a popover needs to sit above it.
   const [frame, setFrame] = useState<string | null>(null)
   // Comment mode: the user marks something on the page; the note is written over a still of the page.
   const [commenting, setCommenting] = useState(false)
-  const [sending, setSending] = useState<{ x: number; y: number } | null>(null)
+  const [editsOpen, setEditsOpen] = useState(false)
+  const editsAnchor = useRef<HTMLDivElement>(null)
   // The note box for the final Comment button sits over the page, so the native view steps aside for a still while it is open.
-  const covered = popoverShown || !!sending
+  const covered = popoverShown
   const pendingComments = useStore((s) => s.composerComments[s.activeChatId ?? 'new']?.length ?? 0)
   const [picked, setPicked] = useState<{ pick: BrowserPick; frame: string } | null>(null)
+  const [tool, setTool] = useState<MarkupTool>('pen')
+  // Elements on this page that already have a note waiting, numbered in order; dragged areas get no pin.
+  const waiting = useStore((s) => s.composerComments[s.activeChatId ?? 'new'])
+  const pins = useMemo<BrowserPin[]>(() => (waiting ?? []).flatMap((comment) => comment.area?.pin && comment.area.group.startsWith(`${state.url}:`) ? [{ ...comment.area.pin, x: comment.area.rect.x, y: comment.area.rect.y, width: comment.area.rect.width }] : []), [waiting, state.url])
+  // The pins stay on the page while their notes wait, and leave once the notes are sent or removed.
+  useEffect(() => { void window.galaxy.browser.setPins(tabId, pins).catch(() => {}) }, [tabId, pins])
   // Design mode: a still of the page to draw on with a pen.
-  const annotationMode = useStore((s) => s.settings.browserAnnotationMode ?? 'design')
   const [designing, setDesigning] = useState<string | null>(null)
   const stepAside = (covered && !!frame) || !!picked || !!designing
   // Responsive mode, as in Chrome's device toolbar: the page lays out at this size, scaled to fit, and its edges drag.
@@ -189,6 +304,11 @@ function BrowserPane({ visible, tabId, root }: { visible: boolean; tabId: string
 
   useEffect(() => () => void window.galaxy.browser.setBounds(null, tabId), [tabId])
 
+  const marking = commenting || !!picked
+  const stopMarking = (): void => {
+    if (commenting) void window.galaxy.browser.cancelPick(tabId)
+    setPicked(null)
+  }
   const toggleComment = (): void => {
     if (commenting) {
       void window.galaxy.browser.cancelPick(tabId)
@@ -196,11 +316,6 @@ function BrowserPane({ visible, tabId, root }: { visible: boolean; tabId: string
     }
     if (designing) {
       setDesigning(null)
-      return
-    }
-    if (annotationMode === 'design') {
-      setPicked(null)
-      void window.galaxy.browser.frame(tabId).then((image) => { if (image) setDesigning(image) }).catch(() => {})
       return
     }
     startPick()
@@ -226,15 +341,29 @@ function BrowserPane({ visible, tabId, root }: { visible: boolean; tabId: string
 
   if (showNewTabPage) {
     return (
-      <div className={cn('h-full', !visible && 'hidden')}>
-        <NewTabPage tabId={tabId} visible={visible} onOpen={(type) => openNewTabTool(type, tabId, root)} />
+      <div className={cn('flex h-full items-center justify-center overflow-y-auto p-5', !visible && 'hidden')}>
+        <NewTabTools tabId={tabId} root={root} onBrowse={() => setBrowsing(true)} />
       </div>
     )
   }
 
   return (
-    <div className={cn('flex h-full flex-col', !visible && 'hidden')}>
-      <div className="flex h-10 shrink-0 items-center gap-0.5 border-b border-line px-2">
+    <div className={cn('flex h-full flex-col', !visible && 'hidden', marking && 'rounded-[inherit] shadow-[inset_0_0_0_2px_var(--comment)]')}>
+      <div className={cn('flex h-10 shrink-0 items-center gap-0.5 border-b px-2', marking ? 'border-[color-mix(in_srgb,var(--comment)_35%,transparent)] bg-[color-mix(in_srgb,var(--comment)_9%,var(--bg))]' : 'border-line')}>
+        {marking ? <>
+          <IconButton label="Stop commenting" onClick={stopMarking} className="text-[var(--comment)]!"><X size={14.5} /></IconButton>
+          <span className="min-w-0 truncate text-[12.5px] text-[var(--comment)]">
+            {state.usingPage ? <>Using this page · release <b className="font-medium">Space</b> to keep marking</> : picked ? (picked.pick.kind === 'region' ? <><b className="font-medium">Esc</b> to cancel</> : <>Hold <b className="font-medium">Space</b> to use page · <b className="font-medium">Esc</b> to cancel</>) : <><b className="font-medium">Click</b> or <b className="font-medium">drag</b> to select · Hold <b className="font-medium">Space</b> to use page · <b className="font-medium">↑↓</b> to adjust</>}
+          </span>
+          {picked?.pick.kind === 'region' && (
+            <div className="mx-auto flex items-center gap-0.5">
+              {MARKUP_TOOLS.map(({ tool: value, label, Icon }) => (
+                <IconButton key={value} label={label} active={tool === value} onClick={() => setTool(value)} className="text-[var(--comment)]!"><Icon size={14} /></IconButton>
+              ))}
+            </div>
+          )}
+          <div className={cn(picked?.pick.kind !== 'region' && 'ml-auto')} />
+        </> : <>
         <IconButton label="Back" disabled={!state.canGoBack} onClick={() => void window.galaxy.browser.back(tabId)}>
           <ArrowLeft size={14.5} />
         </IconButton>
@@ -244,8 +373,13 @@ function BrowserPane({ visible, tabId, root }: { visible: boolean; tabId: string
         <IconButton label={state.loading ? 'Stop' : 'Reload'} disabled={!hasPage} onClick={() => void (state.loading ? window.galaxy.browser.stop(tabId) : window.galaxy.browser.reload(tabId))}>
           {state.loading ? <X size={14.5} /> : <RotateCw size={13.5} />}
         </IconButton>
-        <div className="mx-1 flex h-7 min-w-0 flex-1 items-center gap-2 rounded-lg bg-inset px-2.5 shadow-[0_0_0_1px_var(--border)] focus-within:shadow-[0_0_0_1px_var(--border-strong)]">
-          {state.loading ? <Spinner size={12} className="text-subtle" /> : <Globe size={12.5} className="shrink-0 text-subtle" />}
+        {/* The address reads as plain text, the site dark and the rest faint; clicking it turns it into a field. */}
+        <div className="relative mx-1 flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 transition-colors hover:bg-hover focus-within:bg-inset focus-within:shadow-[0_0_0_1px_var(--border)]">
+          {state.loading && <Spinner size={12} className="text-subtle" />}
+          {!editing && hasPage && (() => {
+            const match = /^(?:https?:\/\/)?(?:www\.)?([^/?#]*)(.*)$/i.exec(state.url)
+            return <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-1.5 right-1.5 flex items-center truncate whitespace-pre text-[12.5px]" style={state.loading ? { left: 28 } : undefined}><span className="text-fg">{match?.[1]}</span><span className="text-subtle">{match?.[2]}</span></span>
+          })()}
           <input
             value={address}
             onChange={(event) => setAddress(event.target.value)}
@@ -265,19 +399,32 @@ function BrowserPane({ visible, tabId, root }: { visible: boolean; tabId: string
               }
             }}
             placeholder="Search or enter a URL"
-            className="h-full min-w-0 flex-1 bg-transparent font-mono text-[11.5px] placeholder:font-sans placeholder:text-subtle"
+            className={cn('h-full min-w-0 flex-1 bg-transparent text-[12.5px] placeholder:text-subtle', !editing && hasPage && 'text-transparent')}
           />
           {state.agentActive && <span className="shimmer shrink-0 text-[11px]">Agent is browsing</span>}
         </div>
-        <IconButton label={commenting ? 'Cancel commenting' : designing ? 'Leave design mode' : annotationMode === 'design' ? 'Design: draw on the page with a pen, or select an element' : 'Comment on the page: click an element or drag an area'} active={commenting || !!designing} disabled={!hasPage} onClick={toggleComment}>
+        <button type="button" title={commenting ? 'Cancel commenting' : designing ? 'Leave design mode' : 'Comment on the page: click an element or drag an area'} disabled={!hasPage} onClick={toggleComment} className={cn('flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-[12.5px] transition-colors hover:bg-hover hover:text-fg disabled:pointer-events-none disabled:opacity-40', commenting || designing ? 'bg-active text-fg' : 'text-muted')}>
           <MessageSquarePlus size={14} />
-        </IconButton>
+          Comment
+        </button>
+        </>}
+        {/* Notes collected on the page: send them all now, or open a box to add a message first. */}
         {pendingComments > 0 && (
-          <Button size="sm" title="Write the message and send it with your comments" onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); setSending((current) => current ? null : { x: box.right - 300, y: box.bottom + 6 }) }}>
-            Comment
-          </Button>
+          <div ref={editsAnchor} className="mx-1 flex h-7 shrink-0 items-center rounded-full bg-[var(--comment)] text-white">
+            <button type="button" title="Send the collected notes" onClick={() => requestSend()} className="flex h-full items-center gap-1.5 pl-1 pr-2.5 text-[12.5px] font-medium">
+              <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-white/25 px-1 text-[11px] tabular-nums">{pendingComments}</span>
+              Send
+            </button>
+            <span className="h-4 w-px bg-white/35" />
+            <button type="button" title="Show the collected edits" aria-label="Show the collected edits" aria-expanded={editsOpen} onClick={() => setEditsOpen((open) => !open)} className="flex h-full w-7 items-center justify-center">
+              <ChevronDown size={13} />
+            </button>
+          </div>
         )}
-        {sending && <CommentBox send x={sending.x} y={sending.y} title="Message" onClose={() => setSending(null)} onSubmit={(note) => { const state = useStore.getState(); const key = state.activeChatId ?? 'new'; const current = state.composerText[key] ?? ''; state.setComposerText(key, current ? `${current.replace(/\s+$/, '')}\n${note.trim()}` : note.trim()) }} />}
+        {!marking && <span className="mx-1 h-4 w-px shrink-0 bg-line-strong" />}
+        <Popover open={editsOpen && pendingComments > 0} onClose={() => setEditsOpen(false)} anchor={editsAnchor} placement="bottom-end" className="w-[300px] p-1.5">
+          <EditsList onDone={() => setEditsOpen(false)} />
+        </Popover>
         <IconButton label={responsive ? 'Exit responsive mode' : 'Responsive mode: drag the page edges to resize it'} active={!!responsive} disabled={!hasPage} onClick={() => setResponsive(responsive ? null : { width: 390, height: 844 })}>
           <Scaling size={13.5} />
         </IconButton>
@@ -303,21 +450,11 @@ function BrowserPane({ visible, tabId, root }: { visible: boolean; tabId: string
         <div ref={host} className={cn('relative overflow-hidden', !responsive && 'h-full w-full')} style={responsive ? { width: Math.round(responsive.width * scale), height: Math.round(responsive.height * scale) } : undefined}>
           {(picked?.frame ?? frame) && hasPage && <img src={picked?.frame ?? frame ?? ''} alt="" draggable={false} className="h-full w-full" />}
           {designing && hasPage && <BrowserDesign frame={designing} url={state.url} title={state.title} onClose={() => setDesigning(null)} onPickElement={() => { setDesigning(null); startPick() }} />}
-          {picked && (
-            <div
-              className="pointer-events-none absolute border-2 border-[#0a84ff] bg-[#0a84ff]/30"
-              style={{ left: `${(picked.pick.rect.x / picked.pick.viewport.width) * 100}%`, top: `${(picked.pick.rect.y / picked.pick.viewport.height) * 100}%`, width: `${(picked.pick.rect.width / picked.pick.viewport.width) * 100}%`, height: `${(picked.pick.rect.height / picked.pick.viewport.height) * 100}%` }}
-            />
-          )}
+          {picked && <PageMarkup key={`${picked.pick.rect.x}:${picked.pick.rect.y}:${picked.frame.length}`} pins={pins} pick={picked.pick} frame={picked.frame} tool={tool} onClose={() => setPicked(null)} onNext={() => { setPicked(null); startPick() }} />}
           {!hasPage && (
-            <div className="flex h-full flex-col items-center justify-center gap-5 px-5 text-center">
-              <div><div className="mb-2 text-[19px] font-medium text-fg">New tab</div><div className="text-[12px] text-subtle">Enter a website above, or open a tool.</div></div>
-              <NewTabTools tabId={tabId} root={root} />
-              {!root && <div className="text-[11.5px] text-subtle">Choose a project to enable Files.</div>}
-            </div>
+            <BlankBrowser tabId={tabId} />
           )}
         </div>
-        {picked && <BrowserComment picked={picked} host={host} onClose={() => setPicked(null)} />}
         {responsive && (
           <div className="pointer-events-none absolute" style={{ width: Math.round(responsive.width * scale) + 2 * RESPONSIVE_HANDLE, height: Math.round(responsive.height * scale) + 2 * RESPONSIVE_HANDLE }}>
             <div onPointerDown={dragEdge('right')} title="Drag to change the width" className="pointer-events-auto absolute right-0 top-1/2 flex h-10 -translate-y-1/2 cursor-ew-resize items-center justify-center rounded bg-line-strong hover:bg-fg/40" style={{ width: RESPONSIVE_HANDLE - 4 }} />
@@ -327,27 +464,6 @@ function BrowserPane({ visible, tabId, root }: { visible: boolean; tabId: string
         )}
       </div>
     </div>
-  )
-}
-
-/** The note box for a marked element or area of a page, with the page's picture outlined as the attachment. */
-function BrowserComment({ picked, host, onClose }: { picked: { pick: BrowserPick; frame: string }; host: RefObject<HTMLDivElement | null>; onClose(): void }): ReactNode {
-  const { pick, frame } = picked
-  const box = host.current?.getBoundingClientRect()
-  const x = (box?.left ?? 0) + (pick.rect.x / pick.viewport.width) * (box?.width ?? 0)
-  const y = (box?.top ?? 0) + ((pick.rect.y + pick.rect.height) / pick.viewport.height) * (box?.height ?? 0) + 6
-  const element = pick.element
-  return (
-    <CommentBox
-      x={x}
-      y={y}
-      title={element ? `<${element.tag}> ${element.selector.split(' > ').pop()}` : 'Selected area'}
-      onClose={onClose}
-      onSubmit={(note) => {
-        const detail = [pick.url, pick.kind === 'element' ? 'element' : 'dragged area', element ? `selector ${element.selector}` : '', `x ${Math.round(pick.rect.x)}, y ${Math.round(pick.rect.y)}, ${Math.round(pick.rect.width)}x${Math.round(pick.rect.height)} px of the ${pick.viewport.width}x${pick.viewport.height} viewport`].filter(Boolean).join('; ')
-        addComment({ source: pick.title || 'browser page', detail, quote: element?.text || element?.html, note, area: { group: `${pick.url}:${frame.length}:${frame.slice(-64)}`, src: frame, rect: pick.rect, reference: pick.viewport } })
-      }}
-    />
   )
 }
 
@@ -1080,8 +1196,9 @@ function ReviewPane({ tab, visible }: { tab: WorkspaceTab; visible: boolean }): 
   const centered = !!displayError || needsRepository || loading || noCommits || displayedDiffs.length === 0
   return (
     <div className="flex h-full flex-col">
-      <div className="flex min-h-10 shrink-0 items-center gap-2 border-b border-line px-3 py-1">
+      <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-line px-2.5">
         <Dropdown<ReviewMode> label="Review changes" value={mode} options={modes} onChange={setMode} className="shrink-0" />
+        {displayedDiffs.length > 0 && <DiffStat added={displayedDiffs.reduce((sum, diff) => sum + diff.added, 0)} removed={displayedDiffs.reduce((sum, diff) => sum + diff.removed, 0)} />}
         <IconButton label="Refresh changes" onClick={() => setReload((value) => value + 1)}><RotateCw size={13} /></IconButton>
         {mode === 'commit' && isRepo === true && !!commits?.length && !commitError && (
           <Dropdown
@@ -1095,8 +1212,8 @@ function ReviewPane({ tab, visible }: { tab: WorkspaceTab; visible: boolean }): 
         )}
         {git?.isRepo && (
           <div ref={gitMenuAnchor} className="ml-auto flex shrink-0 items-center">
-            <Button size="sm" variant="primary" disabled={gitDisabled(primaryAction)} title={gitBusy || !gitDisabled(primaryAction) ? undefined : !git?.dirty ? 'There are no changes to commit.' : 'This repository has no remote.'} onClick={gitActions[primaryAction].run} className={cn('gap-1! rounded-r-none px-1.5!', gitBusy && 'disabled:opacity-100!')}>{gitActions[primaryAction].icon} {gitActions[primaryAction].label}</Button>
-            <Button size="sm" variant="primary" aria-label="More Git actions" onClick={() => setGitMenu((open) => !open)} className={cn('w-4 rounded-l-none border-l border-white/20 px-0!', gitDisabled(primaryAction) && !gitBusy && 'opacity-45')}><ChevronDown size={12} /></Button>
+            <Button size="sm" variant="primary" disabled={gitDisabled(primaryAction)} title={gitBusy || !gitDisabled(primaryAction) ? undefined : !git?.dirty ? 'There are no changes to commit.' : 'This repository has no remote.'} onClick={gitActions[primaryAction].run} className={cn('h-[22px]! gap-1! rounded-r-none rounded-l-md px-2! text-[12.5px]!', gitBusy && 'disabled:opacity-100!')}>{gitActions[primaryAction].icon} {gitActions[primaryAction].label}</Button>
+            <Button size="sm" variant="primary" aria-label="More Git actions" onClick={() => setGitMenu((open) => !open)} className={cn('h-[22px]! w-4 rounded-l-none rounded-r-md border-l border-white/20 px-0!', gitDisabled(primaryAction) && !gitBusy && 'opacity-45')}><ChevronDown size={12} /></Button>
             <Popover open={gitMenu} onClose={() => setGitMenu(false)} anchor={gitMenuAnchor} placement="bottom-end" className="w-48 p-1">
               {(Object.keys(gitActions) as (keyof typeof gitActions)[]).filter((action) => action !== primaryAction).map((action) => (
                 <MenuItem key={action} icon={gitActions[action].icon} label={gitActions[action].label} disabled={gitDisabled(action)} onClick={() => { setGitMenu(false); setChosen(action); gitActions[action].run() }} />
@@ -1106,7 +1223,7 @@ function ReviewPane({ tab, visible }: { tab: WorkspaceTab; visible: boolean }): 
         )}
       </div>
       {worktreeStatus && chatId && <WorktreeBar chatId={chatId} status={worktreeStatus} running={chatStatus === 'running' || chatStatus === 'awaiting'} onChanged={() => setReload((value) => value + 1)} />}
-      <div className={cn('selectable min-h-0 flex-1 overflow-auto px-4 py-3', centered && 'flex items-center justify-center text-center')}>
+      <div className={cn('selectable min-h-0 flex-1 overflow-auto', centered && 'flex items-center justify-center px-4 py-3 text-center')}>
         {displayError ? <div role="alert" className="max-w-md whitespace-pre-wrap break-words text-[12px] text-danger">{displayError}</div>
           : needsRepository ? <div className="flex max-w-md flex-col items-center gap-3">
             <div className="text-[12px] text-subtle">This folder is not a Git repository.</div>
@@ -1115,15 +1232,20 @@ function ReviewPane({ tab, visible }: { tab: WorkspaceTab; visible: boolean }): 
           </div>
           : loading ? <Spinner className="text-subtle" />
           : noCommits ? <div className="text-[12px] text-subtle">No commits yet.</div>
-          : displayedDiffs.length ? displayedDiffs.map((diff) => <div key={diff.path} className="mb-3 overflow-clip rounded-lg border border-line">
-              <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-line bg-bg px-3 py-2 text-[12px]">
+          : displayedDiffs.length ? displayedDiffs.map((diff) => <div key={diff.path} className="overflow-clip border-b border-line">
+              <div className="sticky top-0 z-10 flex h-10 items-center gap-2 border-b border-line bg-bg px-3 text-[12.5px]">
+                <FileIcon size={13} className="shrink-0 text-subtle" />
                 <button type="button" onClick={() => useStore.getState().openFile(diff.path)} className="min-w-0 flex-1 truncate text-left hover:text-link" title={artifactTitle(diff.path) ? undefined : diff.path}>{relativeTo(tab.cwd, diff.path, '')}</button>
                 {diff.created && <span className="text-[11px] text-ok">new</span>}
                 {diff.deleted && <span className="text-[11px] text-danger">deleted</span>}
                 <DiffStat added={diff.added} removed={diff.removed} />
               </div>
               <DiffView diff={diff} maxHeight={null} />
-            </div>) : <div className="text-[12px] text-subtle">{lastTurn ? 'No file changes in the last turn.' : 'No changes in this view.'}</div>}
+            </div>) : <div className="flex flex-col items-center">
+              <div className="mb-3 flex h-6 w-6 items-center justify-center rounded-md border border-line text-subtle"><GitCompare size={12} /></div>
+              <div className="text-[13px] font-medium text-fg">Nothing to review</div>
+              <div className="mt-0.5 text-[12px] text-muted">{lastTurn ? 'Files the agent edits in a turn show up here.' : 'This view has no file changes.'}</div>
+            </div>}
       </div>
     </div>
   )
@@ -1155,7 +1277,7 @@ export function SidePanel({ root, covered }: { root: string | null; covered: boo
     const titles = Object.fromEntries(browserTabs.filter((entry) => entry.customTitle).map((entry) => [entry.id, entry.customTitle!]))
     void window.galaxy.browser.setTabOrder(browserTabs.map((entry) => entry.id), titles).catch(() => {})
   }, [tabs])
-  const icons = { desktop: AppWindow, browser: Globe, file: FileText, files: FolderOpen, terminal: SquareTerminal, review: GitCompare, agent: PanelRight, side: MessagesSquare }
+  const icons = { desktop: AppWindow, browser: Globe, file: FileText, files: FolderOpen, terminal: SquareTerminal, review: GitCompare, agent: PanelRight, side: MessagesSquare, artifacts: Layers }
   const contextTab = tabs.find((entry) => entry.id === context?.id)
   const titleFor = (entry: PanelTab): string => (entry.type === 'file' && (['Plan', 'Task'].includes(artifactTitle(entry.path) ?? '') || isScreenshotArtifact(entry.path)) ? artifactTitle(entry.path) : null) ?? entry.customTitle ?? (entry.type === 'browser' ? browserStates[entry.id]?.title || (browserStates[entry.id]?.url ? browserStates[entry.id].url : 'New tab') : entry.type === 'side' && chats[entry.chatId] && chats[entry.chatId].title !== 'New chat' ? chats[entry.chatId].title : entry.title)
   const commitRename = (): void => { if (renaming && renameValue.trim()) updateTab(renaming, { customTitle: renameValue.trim() }); setRenaming(null) }
@@ -1183,8 +1305,8 @@ export function SidePanel({ root, covered }: { root: string | null; covered: boo
 
   return (
     <div className={cn('flex h-full min-w-0 flex-col bg-bg', newUi && 'chat-surface')}>
-      <div className="relative flex h-[46px] shrink-0 items-center gap-1.5 bg-bg px-2">
-        <div ref={strip} className="panel-tab-strip no-drag relative flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1.5 px-px" style={{ maxWidth: tabs.reduce((width, tab) => width + (tab.pinned ? 58 : 224), 0) }}>
+      <div className="relative flex h-[46px] shrink-0 items-center gap-1 border-b border-line bg-bg px-2">
+        <div ref={strip} className="panel-tab-strip no-drag relative flex min-w-0 items-center gap-0.5 overflow-x-auto py-1.5 px-px">
           {tabs.map((entry) => {
             const Icon = entry.type === 'file' && /[/\\]galaxy-code[/\\]bg-[^/\\]+\.log$/.test(entry.path) ? SquareTerminal : entry.type === 'file' && artifactTitle(entry.path) ? (artifactTitle(entry.path) === 'Plan' ? FileText : artifactTitle(entry.path) === 'Task' ? ListTodo : isScreenshotArtifact(entry.path) ? Camera : isVisualArtifact(entry.path) ? Eye : FileIcon) : icons[entry.type]
             const title = titleFor(entry)
@@ -1194,8 +1316,8 @@ export function SidePanel({ root, covered }: { root: string | null; covered: boo
               key={entry.id}
               data-tab-id={entry.id}
               onContextMenu={(event) => { event.preventDefault(); setContext({ id: entry.id, x: event.clientX, y: event.clientY }) }}
-              className={cn('tab-enter group/tab flex h-8 items-center rounded-xl border px-2.5 text-[12px] transition-all', active ? (newUi ? 'relative border-transparent bg-hover text-fg' : 'relative border-line bg-elev text-fg shadow-[0_2px_6px_rgba(0,0,0,0.08)]') : 'border-transparent text-muted hover:bg-hover hover:text-fg')}
-              style={entry.pinned ? { flex: '0 0 54px', width: 54 } : { flex: '1 1 200px', minWidth: 105, maxWidth: 220 }}
+              className={cn('tab-enter group/tab flex h-8 items-center rounded-lg px-2.5 text-[13px] transition-colors', active ? 'relative bg-hover text-fg' : 'text-muted hover:bg-hover/60 hover:text-fg')}
+              style={entry.pinned ? { flex: '0 0 54px', width: 54 } : { flex: '0 1 auto', width: 140, minWidth: 72 }}
             >
               {renaming === entry.id ? <input autoFocus value={renameValue} aria-label="Tab name" onChange={(event) => setRenameValue(event.target.value)} onBlur={commitRename} onKeyDown={(event) => { if (event.key === 'Enter') commitRename(); if (event.key === 'Escape') setRenaming(null) }} className="min-w-0 flex-1 rounded border border-line-strong bg-elev px-1 text-[12px] text-fg" /> : <button type="button" onClick={() => setPanel(true, entry.id)} className="flex h-full min-w-0 flex-1 items-center gap-2" title={title}>
                 {entry.type === 'browser' ? <TabFavicon src={browserStates[entry.id]?.favicon} /> : entry.type === 'desktop' && entry.icon ? <img src={entry.icon} alt="" className="h-[14px] w-[14px] shrink-0" /> : <Icon size={14} className="shrink-0" />}
@@ -1206,16 +1328,16 @@ export function SidePanel({ root, covered }: { root: string | null; covered: boo
                 title="Close tab"
                 aria-label={`Close ${title}`}
                 onClick={() => closeTab(entry.id)}
-                className={cn('ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-md transition-opacity group-hover/tab:opacity-100', active ? 'text-muted opacity-100 hover:bg-active hover:text-fg' : 'text-subtle opacity-0 hover:bg-hover hover:text-fg')}
+                className="ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-subtle opacity-0 transition-opacity hover:bg-active hover:text-fg group-hover/tab:opacity-100"
               >
                 <X size={11} />
               </button>
             </div>
           )})}
         </div>
-        <button type="button" aria-label="New tab" title="New tab" onClick={() => void createTab('browser', root)} className="no-drag flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-hover hover:text-fg"><Plus size={15} /></button>
-        <div className="ml-auto"><IconButton label={newUi ? 'Hide side panel' : 'Close panel'} onClick={() => setPanel(false)}>
-          {newUi ? <PanelRight size={15} /> : <X size={15} />}
+        <NewTabMenu root={root} />
+        <div className="ml-auto flex items-center"><IconButton label="Hide side panel" onClick={() => setPanel(false)}>
+          <PanelRight size={15} />
         </IconButton></div>
         {/* In the body, since the transform of the sliding pane would make `fixed` count from the pane and not the window. */}
         {createPortal(<div ref={contextAnchor} className="no-drag pointer-events-none fixed h-px w-px" style={{ left: context?.x ?? 0, top: context?.y ?? 0 }} />, document.body)}
@@ -1244,7 +1366,7 @@ export function SidePanel({ root, covered }: { root: string | null; covered: boo
           if (entry.type === 'files') return <div key={entry.id} className={cn('h-full', activeTab !== entry.id && 'hidden')}><ProjectFilesPane tab={entry} available={!!root} renderFile={(file) => <FilePane file={file} visible={activeTab === entry.id} root={entry.root} />} /></div>
           if (entry.type === 'file') { const file = openFiles.find((file) => file.path === entry.path); return file ? <FilePane key={entry.id} file={file} visible={activeTab === entry.id} root={root} /> : null }
           return <div key={entry.id} className={cn('h-full', activeTab !== entry.id && 'hidden')}>
-            {entry.type === 'desktop' ? <DesktopPane tabId={entry.id} visible={activeTab === entry.id} /> : entry.type === 'side' ? <SideChatPane tab={entry} /> : entry.type === 'terminal' ? <TerminalPane tab={entry} visible={activeTab === entry.id} /> : entry.type === 'review' ? <ReviewPane tab={entry} visible={activeTab === entry.id} /> : <AgentTimeline chatId={entry.chatId} agentId={entry.agentId} root={entry.root} />}
+            {entry.type === 'desktop' ? <DesktopPane tabId={entry.id} visible={activeTab === entry.id} /> : entry.type === 'side' ? <SideChatPane tab={entry} /> : entry.type === 'artifacts' ? <ArtifactsPane chatId={entry.chatId} /> : entry.type === 'terminal' ? <TerminalPane tab={entry} visible={activeTab === entry.id} /> : entry.type === 'review' ? <ReviewPane tab={entry} visible={activeTab === entry.id} /> : <AgentTimeline chatId={entry.chatId} agentId={entry.agentId} root={entry.root} />}
           </div>
         })}
         {!activeTab && <Placeholder icon={<Plus size={22} />} title="Open a tab" detail="Select a tab above, or use + to open a new tab." />}
@@ -1254,6 +1376,74 @@ export function SidePanel({ root, covered }: { root: string | null; covered: boo
   )
 }
 
+
+const NEW_TAB_MENU = [
+  { type: 'file', label: 'Files', Icon: FolderOpen },
+  { type: 'review', label: 'Changes', Icon: GitCompare },
+  { type: 'terminal', label: 'Terminal', Icon: SquareTerminal },
+  { type: 'browser', label: 'Browser', Icon: Globe },
+  { type: 'desktop', label: 'Desktop Apps', Icon: AppWindow },
+  { type: 'side', label: 'Side chat', Icon: MessagesSquare },
+  { type: 'artifacts', label: 'Artifacts', Icon: Layers }
+] as const
+
+const URL_LIKE = /^(https?:\/\/|localhost\b|[\w-]+(\.[\w-]+)+(:\d+)?(\/|$))/i
+
+/** The + button beside the tabs: a search field that opens a URL or a file, then the tools. */
+function NewTabMenu({ root }: { root: string | null }): ReactNode {
+  const anchor = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const close = useCallback(() => { setOpen(false); setQuery('') }, [])
+  const text = query.trim()
+  const items = NEW_TAB_MENU.filter((item) => !text || item.label.toLowerCase().includes(text.toLowerCase()))
+  const run = (type: (typeof NEW_TAB_MENU)[number]['type']): void => {
+    close()
+    const store = useStore.getState()
+    if (type === 'artifacts') openArtifactsTab()
+    else if (type === 'side') void store.openSideChat()
+    else if (type === 'desktop') store.addPanelTab({ id: `desktop:${crypto.randomUUID()}`, type: 'desktop', title: 'Desktop Apps' })
+    else { if (type === 'browser') openBrowserNext(); void store.createPanelTab(type, root) }
+  }
+  const submit = async (): Promise<void> => {
+    if (!text) return
+    const store = useStore.getState()
+    if (URL_LIKE.test(text)) {
+      close()
+      try {
+        const id = await window.galaxy.browser.create()
+        store.addPanelTab({ id, type: 'browser', title: 'New tab' })
+        await window.galaxy.browser.navigate(/^https?:/i.test(text) ? text : `http${/^localhost/i.test(text) ? '' : 's'}://${text}`, id)
+      } catch (error) { store.notify(String(error), 'error') }
+      return
+    }
+    if (root && /[/\\.]/.test(text)) { close(); store.openFile(text.startsWith('/') ? text : `${root}/${text}`); return }
+    if (items[0]) run(items[0].type)
+  }
+  return (
+    <>
+      <button ref={anchor} type="button" aria-label="New tab" title="New tab" aria-expanded={open} onClick={() => (open ? close() : setOpen(true))} className={cn('no-drag flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-hover hover:text-fg', open && 'bg-hover text-fg')}><Plus size={15} /></button>
+      <Popover open={open} onClose={close} anchor={anchor} placement="bottom-end" className="w-[280px] p-0">
+        <div className="flex h-10 items-center gap-2 border-b border-line px-3">
+          <Search size={14} className="shrink-0 text-subtle" />
+          <input
+            autoFocus
+            value={query}
+            aria-label="Open file or URL"
+            placeholder="Open file, URL…"
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void submit() } if (event.key === 'Escape') close() }}
+            className="min-w-0 flex-1 bg-transparent text-[13px] text-fg outline-none placeholder:text-subtle"
+          />
+        </div>
+        <div role="menu" className="p-1">
+          {items.map(({ type, label, Icon }) => <MenuItem key={type} icon={<Icon size={14} />} label={label} disabled={type === 'file' && !root} onClick={() => run(type)} />)}
+          {!items.length && <div className="px-2 py-1.5 text-[12px] text-subtle">Press Enter to open “{text}”</div>}
+        </div>
+      </Popover>
+    </>
+  )
+}
 
 const RESPONSIVE_MARGIN = 16
 const RESPONSIVE_HANDLE = 12
@@ -1287,14 +1477,13 @@ function SizeInput({ value, label, onChange }: { value: number; label: string; o
 
 const NEW_TAB_TOOLS = [
   { type: 'file', label: 'Files', Icon: FolderOpen },
+  { type: 'review', label: 'Changes', Icon: GitCompare },
   { type: 'terminal', label: 'Terminal', Icon: SquareTerminal },
-  { type: 'review', label: 'Review', Icon: GitCompare },
+  { type: 'browser', label: 'Browser', Icon: Globe },
+  { type: 'desktop', label: 'Desktop Apps', Icon: AppWindow },
   { type: 'side', label: 'Side chat', Icon: MessagesSquare },
-  { type: 'desktop', label: 'Desktop Apps', Icon: AppWindow }
+  { type: 'artifacts', label: 'Artifacts', Icon: Layers }
 ] as const
-/** The narrowest a tool button gets before the rightmost ones move into Other Tools. */
-const TOOL_MIN_WIDTH = 92
-const TOOL_GAP = 8
 
 function openNewTabTool(type: NewTabTool, tabId: string, root: string | null): void {
   const store = useStore.getState()
@@ -1303,35 +1492,23 @@ function openNewTabTool(type: NewTabTool, tabId: string, root: string | null): v
   else void store.createPanelTab(type, root, tabId)
 }
 
-/** The tools on an empty tab. Those that do not fit move, from the right, into an Other Tools menu. */
-function NewTabTools({ tabId, root }: { tabId: string; root: string | null }): ReactNode {
-  const box = useRef<HTMLDivElement>(null)
-  const more = useRef<HTMLButtonElement>(null)
-  const [width, setWidth] = useState(580)
-  const [menu, setMenu] = useState(false)
-  useEffect(() => {
-    const node = box.current
-    if (!node) return
-    const observer = new ResizeObserver(() => setWidth(node.clientWidth))
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [])
-  const fits = (count: number): boolean => count * TOOL_MIN_WIDTH + (count - 1) * TOOL_GAP <= width
-  const all = NEW_TAB_TOOLS.length
-  const shown = fits(all) ? all : Math.max(0, Array.from({ length: all }, (_, index) => all - 1 - index).find((count) => fits(count + 1)) ?? 0)
-  const visible = NEW_TAB_TOOLS.slice(0, shown)
-  const hidden = NEW_TAB_TOOLS.slice(shown)
-  const open = (type: NewTabTool): void => openNewTabTool(type, tabId, root)
-  const button = 'flex min-w-0 flex-col items-center gap-2 rounded-xl border border-line bg-elev px-2 py-4 text-[12px] text-muted transition-all hover:border-line-strong hover:bg-hover hover:text-fg disabled:cursor-default disabled:opacity-40 disabled:hover:bg-elev'
+/** A blank tab's start screen: every tool as a card, three to a row. */
+function NewTabTools({ tabId, root, onBrowse }: { tabId: string; root: string | null; onBrowse(): void }): ReactNode {
   return (
-    <div ref={box} className="grid w-full max-w-[580px] gap-2" style={{ gridTemplateColumns: `repeat(${visible.length + (hidden.length ? 1 : 0)}, minmax(0, 1fr))` }}>
-      {visible.map(({ type, label, Icon }) => <button key={type} type="button" disabled={type === 'file' && !root} title={type === 'file' && !root ? 'Select a project to browse files' : label} onClick={() => open(type)} className={button}><Icon size={18} /><span className="max-w-full truncate">{label}</span></button>)}
-      {hidden.length > 0 && <>
-        <button ref={more} type="button" title="Other Tools" onClick={() => setMenu(true)} className={button}><MoreHorizontal size={18} /><span className="max-w-full truncate">Other Tools...</span></button>
-        <Popover open={menu} onClose={() => setMenu(false)} anchor={more} placement="bottom-end" className="w-48 p-1">
-          {hidden.map(({ type, label, Icon }) => <MenuItem key={type} icon={<Icon size={14} />} label={label} disabled={type === 'file' && !root} onClick={() => { setMenu(false); open(type) }} />)}
-        </Popover>
-      </>}
+    <div className="grid w-full max-w-[384px] grid-cols-3 gap-3">
+      {NEW_TAB_TOOLS.map(({ type, label, Icon }) => (
+        <button
+          key={type}
+          type="button"
+          disabled={type === 'file' && !root}
+          title={type === 'file' && !root ? 'Select a project to browse files' : label}
+          onClick={() => (type === 'browser' ? onBrowse() : type === 'artifacts' ? (useStore.getState().closePanelTab(tabId), openArtifactsTab()) : openNewTabTool(type, tabId, root))}
+          className="flex h-[95px] min-w-0 flex-col items-center justify-center gap-2.5 rounded-xl border border-line text-[13px] text-fg transition-colors hover:bg-hover disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent"
+        >
+          <Icon size={16} className="text-muted" />
+          <span className="max-w-full truncate px-2">{label}</span>
+        </button>
+      ))}
     </div>
   )
 }

@@ -9,6 +9,7 @@ import {
   type ButtonHTMLAttributes,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type Ref,
   type RefObject
 } from 'react'
 import { createPortal } from 'react-dom'
@@ -83,6 +84,7 @@ export function useTooltip(text: string | undefined): {
 }
 
 interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  ref?: Ref<HTMLButtonElement>
   label: string
   active?: boolean
   size?: 'sm' | 'md'
@@ -150,7 +152,7 @@ export function Switch({ checked, onChange, disabled, label, glow = false }: { c
       onClick={() => onChange(!checked)}
       className={cn(
         'relative h-[18px] w-[30px] shrink-0 rounded-full transition-colors disabled:opacity-40',
-        checked ? (glow ? 'aurora-fill aurora-glow' : 'bg-accent') : 'bg-line-strong'
+        checked ? (glow ? 'bg-ultra' : 'bg-accent') : 'bg-line-strong'
       )}
     >
       <span
@@ -279,7 +281,7 @@ export function Popover({ open, onClose, anchor, placement = 'bottom-start', off
       data-state={open ? 'open' : 'closed'}
       data-side={style?.origin.startsWith('bottom') ? 'top' : 'bottom'}
       inert={!open}
-      className={cn('popover-panel no-drag fixed z-50 rounded-xl bg-elev shadow-pop', !style && 'invisible', className)}
+      className={cn('popover-panel no-drag fixed z-[70] rounded-xl bg-elev shadow-pop', !style && 'invisible', className)}
       style={{ left: style?.left ?? 0, top: style?.top ?? 0, transformOrigin: style?.origin }}
     >
       {children}

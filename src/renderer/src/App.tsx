@@ -1,18 +1,19 @@
-import { CircleAlert, PanelLeft, PanelRight, SquarePen } from 'lucide-react'
-import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { CircleAlert, Ellipsis, GitBranch, Laptop, PanelLeft, PanelRight, SquarePen } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { hasModelKey } from '@shared/catalog'
-import type { Chat } from '@shared/types'
-import { cn, formatTokens, tildify } from './lib/utils'
-import { overviewClosedByUser, useActiveChat, useStore } from './store'
+import type { Chat, ToolItem } from '@shared/types'
+import { cn } from './lib/utils'
+import { useActiveChat, useStore } from './store'
 import { Composer } from './components/Composer'
 import { SettingsPage } from './components/Settings'
 import { AttachmentPreview } from './components/AttachmentPreview'
 import { ComputerPip } from './components/ComputerPip'
 import { Resizer, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from './components/Resizer'
-import { CHAT_COLUMN_WIDTH, OverviewButton, OverviewCard, OVERVIEW_WIDTH } from './components/SessionCard'
+import { CHAT_COLUMN_WIDTH, OverviewCard, OVERVIEW_WIDTH } from './components/SessionCard'
+import { ChatMenu } from './components/ChatMenu'
 import { Sidebar } from './components/Sidebar'
 import { SidePanel } from './components/SidePanel'
-import { ErrorDialog, Timeline } from './components/timeline/Timeline'
+import { AgentTimeline, ErrorDialog, Timeline } from './components/timeline/Timeline'
 import { IconButton, Spinner } from './components/ui'
 
 function useTheme(): void {
@@ -31,14 +32,18 @@ function useTheme(): void {
 
 function ChatHeader({ chat, sidebarOpen }: { chat: Chat | null; sidebarOpen: boolean }): ReactNode {
   const platform = useStore((s) => s.platform)
+  const mainAgent = useStore((s) => s.mainAgent)
+  const chatItems = useStore((s) => (chat ? s.items[chat.id] : undefined))
+  const subagents = (chatItems ?? []).filter((item): item is ToolItem => item.kind === 'tool' && item.tool === 'agent' && !item.parentId)
   const panelOpen = useStore((s) => s.panelOpen)
   const setPanel = useStore((s) => s.setPanel)
   const newChat = useStore((s) => s.newChat)
   const project = useStore((s) => s.projects.find((p) => p.id === (chat ? chat.projectId : s.draft.projectId)))
-  const homeDir = useStore((s) => s.homeDir)
   const newUi = useStore((s) => s.settings.newUi)
   const [editing, setEditing] = useState(false)
   const [title, setTitle] = useState('')
+  const moreAnchor = useRef<HTMLButtonElement>(null)
+  const [moreOpen, setMoreOpen] = useState(false)
 
   const commit = (): void => {
     setEditing(false)
@@ -74,34 +79,39 @@ function ChatHeader({ chat, sidebarOpen }: { chat: Chat | null; sidebarOpen: boo
           ) : (
             <button
               type="button"
-              className="no-drag min-w-0 truncate text-[13px] font-medium text-fg"
-              title="Double-click to rename"
+              onClick={() => useStore.setState({ mainAgent: null })}
+              className={cn('no-drag flex h-7 min-w-0 items-center gap-1.5 rounded-md px-2 text-[13px] transition-colors', mainAgent ? 'text-muted hover:bg-hover hover:text-fg' : 'bg-hover text-fg')}
+              title={`${project ? `${project.name}${chat.worktree ? ` · ${chat.worktree.branch}` : ''}\n` : ''}Double-click to rename`}
               onDoubleClick={() => {
                 setTitle(chat.title)
                 setEditing(true)
               }}
             >
-              {chat.title}
+              <span className="min-w-0 truncate">{chat.title}</span>
+              {chat.worktree ? <GitBranch size={13} className="shrink-0 text-muted" /> : project ? <Laptop size={13} className="shrink-0 text-muted" /> : null}
             </button>
           ))}
-        {chat && project && !editing && (
-          <span className="min-w-0 shrink truncate text-[12px] text-subtle" title={chat.worktree?.path ?? project.path}>
-            {project.name}
-            {chat.worktree ? ` · ${chat.worktree.branch}` : ''}
-          </span>
-        )}
-        {chat && !project && !editing && chat.projectId === null && <span className="shrink-0 text-[12px] text-subtle">No project</span>}
+        {chat && subagents.map((agent) => (
+          <button
+            key={agent.id}
+            type="button"
+            onClick={() => useStore.setState({ mainAgent: agent.id })}
+            className={cn('no-drag flex h-7 min-w-0 max-w-[220px] items-center gap-2 rounded-md px-2 text-[13px] transition-colors', mainAgent === agent.id ? 'bg-hover italic text-fg' : 'text-muted hover:bg-hover hover:text-fg')}
+            title={agent.title}
+          >
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-subtle" />
+            <span className="min-w-0 truncate">{agent.title}</span>
+          </button>
+        ))}
       </div>
-      {chat && chat.usage.contextTokens > 0 && (
-        <span
-          className="no-drag mr-1 shrink-0 font-mono text-[11px] tabular-nums text-subtle"
-          title={`Context in use: ${chat.usage.contextTokens.toLocaleString()} tokens\nTotal input: ${chat.usage.inputTokens.toLocaleString()}\nTotal output: ${chat.usage.outputTokens.toLocaleString()}${chat.usage.cost > 0 ? `\nCost: $${chat.usage.cost.toFixed(4)}` : ''}${project ? `\n${tildify(chat.worktree?.path ?? project.path, homeDir)}` : ''}`}
-        >
-          {formatTokens(chat.usage.contextTokens)}
-          {chat.usage.cost > 0 ? ` · $${chat.usage.cost.toFixed(chat.usage.cost < 1 ? 3 : 2)}` : ''}
-        </span>
+      {chat && (
+        <>
+          <IconButton ref={moreAnchor} label="More" active={moreOpen} className="no-drag shrink-0" onClick={() => setMoreOpen(!moreOpen)}>
+            <Ellipsis size={15} />
+          </IconButton>
+          <ChatMenu chat={chat} anchor={moreAnchor} open={moreOpen} onClose={() => setMoreOpen(false)} onRename={() => { setTitle(chat.title); setEditing(true) }} />
+        </>
       )}
-      {chat && <OverviewButton />}
       {/* New UI: while the panel is open, its own tab strip holds this button at the same spot on the right edge. */}
       {!(newUi && panelOpen) && (
         <IconButton label={panelOpen ? 'Hide side panel' : 'Show side panel'} active={panelOpen} onClick={() => setPanel(!panelOpen)}>
@@ -117,14 +127,10 @@ function Welcome(): ReactNode {
   const settings = useStore((s) => s.settings)
   const draft = useStore((s) => s.draft)
   const models = useStore((s) => s.models)
-  const project = useStore((s) => s.projects.find((p) => p.id === s.draft.projectId))
   const model = models.find((m) => m.key === draft.modelKey)
   const needsKey = model?.subscription === 'Default' && !hasModelKey(secrets, settings, model.id)
   return (
-    <div className="flex min-h-0 flex-1 flex-col justify-center pb-[12vh]">
-      <h1 className="mb-6 text-center text-[24px] font-semibold tracking-[-0.02em] text-fg">
-        {project ? `What should we do in ${project.name}?` : 'What should we work on?'}
-      </h1>
+    <div className="flex min-h-0 flex-1 flex-col justify-center pb-[8vh]">
       <Composer centered />
       <div className="mx-auto mt-3 h-8 w-full max-w-[780px] px-6">
         {needsKey && (
@@ -169,6 +175,7 @@ export function App(): ReactNode {
   const chat = useActiveChat()
   const overviewOpen = useStore((s) => s.overviewOpen) && !!chat
   const items = useStore((s) => (s.activeChatId ? s.items[s.activeChatId] : undefined))
+  const mainAgent = useStore((s) => s.mainAgent)
   const project = useStore((s) => s.projects.find((p) => p.id === (chat ? chat.projectId : s.draft.projectId)))
   const [sidebarWidth, setSidebarWidth] = useState(272)
   const [panelWidth, setPanelWidth] = useState(560)
@@ -219,10 +226,10 @@ export function App(): ReactNode {
   const besideColumn = viewport.width - (sidebarOpen ? sidebarWidth : 0) - panelSpace - CHAT_COLUMN_WIDTH
   const overviewDocked = overviewOpen && besideColumn >= OVERVIEW_WIDTH
   const roomForOverview = besideColumn >= OVERVIEW_WIDTH
-  // The overview opens on its own only where it fits beside the chat, and stays shut once the user has closed it.
+  // The overview is always shown beside the chat, and only where there is room for it; otherwise it stays hidden.
   useEffect(() => {
     if (!chat) return
-    useStore.setState({ overviewOpen: roomForOverview && !overviewClosedByUser() })
+    useStore.setState({ overviewOpen: roomForOverview })
   }, [chat?.id, roomForOverview])
   const chatShift = overviewDocked ? Math.max(0, OVERVIEW_WIDTH - besideColumn / 2) : 0
 
@@ -249,8 +256,10 @@ export function App(): ReactNode {
           <ChatHeader chat={chat} sidebarOpen={sidebarOpen} />
           {chat ? (
             <div className="flex min-h-0 flex-1 flex-col" style={{ '--chat-shift': `${chatShift}px` } as CSSProperties}>
-              <Timeline chat={chat} items={items ?? EMPTY_ITEMS} root={root} />
-              <Composer />
+              {mainAgent ? <AgentTimeline chatId={chat.id} agentId={mainAgent} root={root} /> : <>
+                <Timeline chat={chat} items={items ?? EMPTY_ITEMS} root={root} />
+                <Composer />
+              </>}
             </div>
           ) : (
             <Welcome />

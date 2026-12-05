@@ -182,7 +182,6 @@ export interface AccountStatus {
 /** Where links in messages and documents open. */
 export type BrowserLinkTarget = 'built-in' | 'default'
 /** What the browser's annotate button does: Comment marks an element or area; Design draws freely with a pen or picks an element. */
-export type BrowserAnnotationMode = 'comment' | 'design'
 export type BrowserSearchEngine = 'duckduckgo' | 'google' | 'bing' | 'brave'
 /** What Clear removes from the built-in browser. */
 export type BrowserDataKind = 'cache' | 'site-data'
@@ -295,13 +294,14 @@ export interface Settings {
   accounts: Record<AccountId, AccountSettings>
   /** Master switch for the agents reached over the Agent Client Protocol. */
   acpEnabled: boolean
+  /** Show an ACP agent's own session options (mode and the like) in the message box. Sign-in always shows. Off by default. */
+  showAcpOptions?: boolean
   /** ACP agents the user added in Settings, from the library in acp-registry.ts or with their own command. */
   acpAgents: AcpAgentConfig[]
   /** Built-in agents removed in Settings, Claude Code or Codex; their account settings are kept for when they come back. */
   removedAccounts?: AccountId[]
   mcpServers: McpServerConfig[]
   browserOpenLinks: BrowserLinkTarget
-  browserAnnotationMode: BrowserAnnotationMode
   /** Answers address bar text that is not a URL. */
   browserSearchEngine: BrowserSearchEngine
   /** Refuse window.open pop-ups. Links that open in a new tab still work. */
@@ -380,6 +380,10 @@ export interface ChatUsage {
 }
 
 export interface Chat {
+  /** Kept at the top of its project's list. */
+  pinned?: boolean
+  /** Put away: hidden from the lists, found by search, and back with Unarchive. */
+  archived?: boolean
   /** Why the last run stopped, shown above the message box until the next message. */
   error?: string
   /** When the current run began. Stays across an approval wait; the working timer counts from here. */
@@ -752,8 +756,20 @@ export type UiEvent =
   | { type: 'menu'; action: 'new-chat' | 'settings' | 'toggle-sidebar' | 'toggle-panel' | 'open-files' | 'open-browser' | 'open-terminal' }
 
 /** What the user marked on a page in comment mode: an element, or a rectangle they dragged. Pixels are CSS pixels of the viewport. */
+/** A pin on a noted element: found again by selector, or placed where it was on the page. */
+export interface BrowserPin {
+  selector?: string
+  x: number
+  y: number
+  width: number
+  scrollX: number
+  scrollY: number
+}
+
 export interface BrowserPick {
   kind: 'element' | 'region'
+  /** How far the page was scrolled when the pick was made. */
+  scroll?: { x: number; y: number }
   rect: { x: number; y: number; width: number; height: number }
   viewport: { width: number; height: number }
   url: string
@@ -763,6 +779,8 @@ export interface BrowserPick {
 }
 
 export interface BrowserState {
+  /** Space is held in comment mode, so the page takes input instead of being marked. */
+  usingPage?: boolean
   favicon?: string
   url: string
   title: string

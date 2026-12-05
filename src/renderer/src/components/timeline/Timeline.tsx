@@ -1,9 +1,9 @@
 import { ClampedText, ScrolledContext } from '../ClampedText'
 import { UserControl } from './UserControl'
-import { AppWindow, ArrowDown, ChevronRight, CircleAlert, CircleStop, Clock, File as FileIcon, FileText, GitCommitHorizontal, Globe, Info, MessageCircle, MessageSquareText, Monitor, Package, Plug, Redo2, SquareTerminal, Undo2 } from 'lucide-react'
+import { AlignLeft, AppWindow, ArrowDown, ChevronRight, CircleAlert, File as FileIcon, FileText, GitCommitHorizontal, Globe, Info, MessageCircle, MessageSquareText, Monitor, Package, Plug, Redo2, SquareTerminal, Undo2 } from 'lucide-react'
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { AssistantItem, Chat, FileDiff, Item, MentionChip, NoticeItem, ReasoningItem, ToolItem, TurnItem, UserItem } from '@shared/types'
-import { basename, cn, formatBytes, formatDuration, plural, relativeTo } from '../../lib/utils'
+import { basename, cn, formatBytes, formatDuration, plural, relativeTime, relativeTo } from '../../lib/utils'
 import { COMMENTS_MARKER } from '../../lib/comments'
 import { GIT_COMMAND_ICON, gitCommandFor } from '../../lib/gitCommands'
 import { isTerminalRead, isToolOutputRead, readPath, toolActivityTitle } from '../../lib/toolActivity'
@@ -13,7 +13,7 @@ import { Composer } from '../Composer'
 import { Markdown } from '../Markdown'
 import { FileIcon as FileTypeIcon } from '../ProjectFiles'
 import { cleanError } from '../Settings'
-import { Button, CopyButton, IconButton, Modal, SkillIcon } from '../ui'
+import { Button, CopyButton, IconButton, Modal, SkillIcon, Spinner } from '../ui'
 import { AppContextCard } from '../AppContextCard'
 import { ExploreGroup, RollingText, SweepText, computerApp, isBrowsing, isCompactable, isExplore, isHiddenAgentMessage, PresentTool, ToolBlock, type TimelineContext } from './Tools'
 
@@ -89,7 +89,7 @@ const UserMessage = memo(function UserMessage({ item, chatId }: { item: UserItem
       .finally(() => setBusy(false))
   }
   return (
-    <div className="group/user flex flex-col items-end pb-1 pt-5 first:pt-0">
+    <div className="group/user flex flex-col items-end pb-3 pt-5 first:pt-0">
       {item.attachments.length > 0 && (
         <div className="mb-1.5 flex max-w-[85%] flex-wrap justify-end gap-1.5">
           {item.attachments.map((file) => {
@@ -136,22 +136,25 @@ const UserMessage = memo(function UserMessage({ item, chatId }: { item: UserItem
           </div>
         </div>
       ) : shownText && (
-        <div className="-mx-2.5 flex items-start gap-2 self-stretch rounded-xl bg-elev py-2 pl-2.5 pr-1.5 bubble-ring">
-          <div className="selectable min-w-0 flex-1 whitespace-pre-wrap break-words text-[14.7px] text-fg">
-            <ClampedText contentKey={shownText} lineHeight={22.8} lines={4} scrolledLines={1}>
+        <div className="relative max-w-[85%] rounded-[20px] bg-white px-3 py-[9px] bubble-ring">
+          <div className="selectable min-w-0 whitespace-pre-wrap break-words text-[14px] leading-[1.5] text-fg">
+            <ClampedText contentKey={shownText} lineHeight={21} lines={4} scrolledLines={1}>
               <MessageText text={shownText} mentions={item.mentions} />
             </ClampedText>
           </div>
+          {/* Hovering the message fades its end and offers to go back to before it. */}
           {item.revertible && idle && (
-            <IconButton label="Revert to before this message" size="sm" disabled={busy} onClick={() => revert()} className="shrink-0 text-subtle">
-              <Undo2 size={14} />
-            </IconButton>
+            <span className="pointer-events-none absolute inset-y-0 right-0 flex w-20 items-start justify-end rounded-r-[20px] bg-[linear-gradient(to_left,var(--bg-elev)_55%,transparent)] pr-1.5 pt-[7px] opacity-0 transition-opacity group-hover/user:opacity-100">
+              <button type="button" disabled={busy} onClick={() => revert()} title="Restore the chat and files to before this message" aria-label="Restore checkpoint" className="pointer-events-auto flex h-6 w-6 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-50">
+                <Undo2 size={14} />
+              </button>
+            </span>
           )}
         </div>
       )}
       {error && <ErrorDialog title="Could not revert" message={error.text} onClose={() => setError(null)} action={error.files ? { label: 'Revert Message Only', onClick: () => revert(true) } : undefined} />}
-      <div className="mt-0.5 flex h-5 items-center opacity-0 transition-opacity group-hover/user:opacity-100">
-        <CopyButton text={item.text} label="Copy message" size={12} />
+      <div className="mt-1 flex h-5 items-center gap-1.5">
+        <CopyButton text={item.text} label="Copy message" size={12} className="opacity-0 transition-opacity group-hover/user:opacity-100" />
       </div>
     </div>
   )
@@ -176,7 +179,7 @@ export function ErrorDialog({ title, message, onClose, action, onFix }: { title:
   )
 }
 
-/** After a revert: the reverted message in a message box of its own, plus redo below it. */
+/** After a revert: the reverted message in a message box of its own, and a redo note at the right below it. */
 function RevertedEditor({ chat }: { chat: Chat }): ReactNode {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -185,15 +188,16 @@ function RevertedEditor({ chat }: { chat: Chat }): ReactNode {
     window.galaxy.chats.redo(chat.id).catch((err: unknown) => setError(cleanError(err))).finally(() => setBusy(false))
   }
   return (
-    <div className="activity-reveal pt-5">
+    <div className="activity-reveal ml-auto w-full max-w-[85%] pt-5">
       <Composer
         edit={{ key: `revert:${chat.id}`, message: chat.reverted! }}
         footer={
-          <div className="mt-2 flex items-center gap-2 pl-1">
-            <Button size="sm" disabled={busy} onClick={redo}>
-              <Redo2 size={13} /> Redo changes
-            </Button>
-            <span className="text-[11.5px] text-subtle">Edit and send to continue from here.</span>
+          // A quiet note at the right; hovering it swaps in the redo button, in the same spot.
+          <div className="group/redo ml-auto flex h-6 items-center">
+            <span className={cn('px-1 text-[12.5px] text-subtle group-hover/redo:hidden', busy && 'hidden')}>Redo checkpoint</span>
+            <button type="button" disabled={busy} onClick={redo} title="Bring back the chat and files from before the restore" className={cn('h-6 items-center gap-1.5 rounded-md px-2 text-[12.5px] text-fg transition-colors hover:bg-hover disabled:opacity-60', busy ? 'flex' : 'hidden group-hover/redo:flex')}>
+              {busy ? <Spinner size={12} /> : <Redo2 size={13} />} Redo
+            </button>
           </div>
         }
       />
@@ -249,37 +253,30 @@ function mergeDiffs(items: ToolItem[]): FileDiff[] {
 
 function TurnFooter({ item, folded, changes, answer, root }: { item: TurnItem; folded: boolean; changes: FileDiff[]; answer: string; root: string | null }): ReactNode {
   const openFile = useStore((s) => s.openFile)
-  const [open, setOpen] = useState(false)
-  const added = changes.reduce((n, d) => n + d.added, 0)
-  const removed = changes.reduce((n, d) => n + d.removed, 0)
   return (
     <div className="group/turn pb-2 pt-1">
       {changes.length > 0 && (
-        <div className="mb-1.5 overflow-hidden rounded-lg border border-line">
-          <button type="button" onClick={() => setOpen(!open)} className="flex h-8 w-full items-center gap-2 px-3 text-left text-[12.5px] text-muted hover:text-fg">
-            <ChevronRight size={13} className={cn('shrink-0 text-subtle transition-transform', open && 'rotate-90')} />
-            <span>{plural(changes.length, 'file')} changed</span>
-            <DiffStat added={added} removed={removed} />
-          </button>
-          {open && (
-            <div className="border-t border-line py-1">
-              {changes.map((diff) => (
-                <button key={diff.path} type="button" onClick={() => openFile(diff.path)} className="flex h-6.5 w-full items-center gap-2 px-3 text-left text-[12px] text-muted hover:bg-hover hover:text-fg">
-                  <span className="shrink-0 text-fg">{basename(diff.path)}</span>
-                  <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-subtle">
-                    {root && diff.path.startsWith(root + '/') ? diff.path.slice(root.length + 1) : diff.path}
-                  </span>
-                  <DiffStat added={diff.added} removed={diff.removed} />
-                </button>
-              ))}
-            </div>
-          )}
+        <div className="mb-2 overflow-hidden rounded-2xl border border-line bg-white px-3 py-2.5 text-[13px] text-fg">
+          <div className="flex h-6 items-center justify-between gap-3">
+            <span className="text-muted">{plural(changes.length, 'File')} Changed</span>
+            <button type="button" onClick={() => useStore.getState().createPanelTab('review', root)} className="text-muted transition-colors hover:text-fg">Review</button>
+          </div>
+          <div className="mt-1 space-y-0.5">
+            {changes.map((diff) => (
+              <button key={diff.path} type="button" onClick={() => openFile(diff.path)} className="-mx-1 flex h-7 w-[calc(100%+0.5rem)] min-w-0 items-center gap-2 rounded-lg px-1 text-left transition-colors hover:bg-hover">
+                <AlignLeft size={14} className="shrink-0 text-muted" />
+                <span className="min-w-0 flex-1 truncate">{basename(diff.path)}</span>
+                <DiffStat added={diff.added} removed={diff.removed} />
+              </button>
+            ))}
+          </div>
         </div>
       )}
       {(answer || !folded) && (
-        <div className="flex h-6 items-center gap-1 text-[11.5px] text-subtle">
+        <div className="flex h-7 items-center gap-1.5 text-[12px] text-subtle">
           {!folded && <span>{item.interrupted ? `Stopped after ${formatDuration(item.durationMs)}` : `Worked for ${formatDuration(item.durationMs)}`}</span>}
-          {answer && <CopyButton text={answer} label="Copy response" size={12} className="opacity-0 transition-opacity group-hover/turn:opacity-100" />}
+          {answer && <CopyButton text={answer} label="Copy response" size={13} className="-ml-1" />}
+          {answer && <span title={new Date(item.ts + (item.durationMs ?? 0)).toLocaleString()}>{(() => { const ago = relativeTime(item.ts + (item.durationMs ?? 0)); return ago === 'now' ? 'just now' : `${ago} ago` })()}</span>}
         </div>
       )}
     </div>
@@ -303,9 +300,8 @@ function WorkGroup({ item, blocks, ctx }: { item: TurnItem; blocks: Block[]; ctx
         onClick={blocks.length ? () => setOpen(!open) : undefined}
         disabled={!blocks.length}
         aria-expanded={blocks.length ? open : undefined}
-        className={cn('group/work flex h-7 items-center gap-2 text-left text-[13.8px] font-[450] text-muted', blocks.length ? 'hover:text-fg' : 'cursor-default')}
+        className={cn('group/work flex h-7 items-center gap-1.5 text-left text-[13.8px] text-muted', blocks.length ? 'hover:text-fg' : 'cursor-default')}
       >
-        <span className="flex w-4 shrink-0 justify-center">{item.interrupted ? <CircleStop size={13.5} className="text-subtle" /> : <Clock size={13.5} className="text-subtle" />}</span>
         <span>{label}</span>
         {blocks.length > 0 && <ChevronRight size={13} className={cn('shrink-0 text-subtle opacity-0 transition-all group-hover/work:opacity-100', open && 'rotate-90 opacity-100')} />}
       </button>
@@ -596,6 +592,20 @@ export function Timeline({ chat, items, root }: TimelineProps): ReactNode {
   }, [items, chat.id, root, compact])
 
   const blocks = useMemo(() => buildBlocks(top, items, true, compact, fold), [top, items, compact, fold])
+  // After a restore, the turns it took out stay in view below the message box, dimmed, until something new is sent.
+  const [undone, setUndone] = useState<Item[]>([])
+  useEffect(() => {
+    if (!chat.reverted) { setUndone([]); return }
+    let cancelled = false
+    void window.galaxy.chats.undoneItems(chat.id).then((list) => { if (!cancelled) setUndone(list) }).catch(() => { if (!cancelled) setUndone([]) })
+    return () => { cancelled = true }
+  }, [chat.id, chat.reverted])
+  const undoneBlocks = useMemo(() => {
+    // The first message is the one in the box above, so it is left out here.
+    const rest = undone.filter((item) => !item.parentId)
+    const first = rest.findIndex((item) => item.kind === 'user')
+    return buildBlocks(first >= 0 ? rest.slice(first + 1) : rest, undone, true, compact)
+  }, [undone, compact])
   // A tab handed over in the latest turn, once that turn has ended.
   const handOver = chat.status === 'running' || chat.status === 'awaiting' ? undefined : items
     .slice(items.findLastIndex((item) => item.kind === 'user' && !item.parentId) + 1)
@@ -644,6 +654,7 @@ export function Timeline({ chat, items, root }: TimelineProps): ReactNode {
             </div>
           )}
           {chat.reverted && chat.status !== 'running' && <RevertedEditor key={chat.reverted.text} chat={chat} />}
+          {chat.reverted && chat.status !== 'running' && undoneBlocks.length > 0 && <div className="undone-turns pt-2"><Blocks blocks={undoneBlocks} ctx={ctx} /></div>}
           {chat.status === 'running' && (!expand ? status !== null && <WorkingIndicator since={chat.runStartedAt ?? lastUser?.ts ?? Date.now()} status={status} /> : (!hasActivity || chat.compacting) && <WorkingIndicator since={chat.runStartedAt ?? lastUser?.ts ?? Date.now()} status={chat.compacting ? status ?? undefined : undefined} />)}
         </div>
         </ScrolledContext.Provider>

@@ -11,6 +11,8 @@ export interface CommentArea {
   rect: { x: number; y: number; width: number; height: number }
   /** The pixels `rect` is measured in; the picture scales to them. */
   reference: { width: number; height: number }
+  /** For a picked page element: how to find it again and where the page was scrolled, so its pin follows the page. */
+  pin?: { selector?: string; scrollX: number; scrollY: number }
 }
 
 export interface ComposerComment {

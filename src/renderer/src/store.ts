@@ -64,6 +64,8 @@ export interface ChatPanel {
   panelTabs: PanelTab[]
   panelTab: string
   panelOpen: boolean
+  /** The subagent open in the main area, by its agent item id; null shows the chat itself. */
+  mainAgent: string | null
   openFiles: OpenFile[]
 }
 
@@ -99,6 +101,7 @@ export type PanelTab = (
   | { id: string; type: 'review'; title: string; cwd: string; chatId: string | null }
   | { id: string; type: 'agent'; title: string; agentId: string; chatId: string; root: string | null }
   | { id: string; type: 'side'; title: string; chatId: string; root: string | null }
+  | { id: string; type: 'artifacts'; title: string; chatId: string }
   | { id: string; type: 'files'; title: string; projectId: string; chatId: string | null; root: string }
 ) & { pinned?: boolean; customTitle?: string; nonce?: number }
 
@@ -116,7 +119,6 @@ interface Prefs {
   /** Context size last picked per model. */
   context: Record<string, number>
   /** Set once the user closes the chat overview, so it stays closed until they open it again. */
-  overviewClosed?: boolean
 }
 
 const PREFS_KEY = 'galaxy.prefs'
@@ -166,6 +168,14 @@ function contextPref(model: ResolvedModel, key: string): number | null {
 }
 
 /** A model's remembered options, for showing them beside it in the picker's list. */
+/** Chats the user marked unread while they were open: they stay unread until the user leaves and comes back. */
+const keptUnread = new Set<string>()
+/** Marks a chat unread on purpose; an open chat is not read again until it is opened again. */
+export function markUnreadByUser(chatId: string): void {
+  keptUnread.add(chatId)
+  void window.galaxy.chats.update(chatId, { unread: true })
+}
+
 export function rememberedRunOptions(model: ResolvedModel): { effort: Effort | null; ultra: boolean; fast: boolean; ultrafast: boolean; context: number | null } {
   return { effort: normalizeEffort(model, prefs.efforts[model.key] ?? null), ultra: prefs.ultra[ULTRA_KEY] === true, ...speedPref(model, model.key), context: contextPref(model, model.key) }
 }
@@ -187,15 +197,6 @@ function savePrefs(prefs: Prefs): void {
 const prefs = loadPrefs()
 
 /** Whether the user closed the chat overview themselves; it then does not open on its own. */
-export function overviewClosedByUser(): boolean {
-  return !!prefs.overviewClosed
-}
-
-export function rememberOverviewState(open: boolean): void {
-  prefs.overviewClosed = !open
-  savePrefs(prefs)
-}
-
 interface State {
   ready: boolean
   platform: string
@@ -371,7 +372,7 @@ export const useStore = create<State>((set, get) => {
     switch (event.type) {
       case 'chat':
         set((s) => ({ chats: { ...s.chats, [event.chat.id]: event.chat } }))
-        if (event.chat.unread && get().activeChatId === event.chat.id && document.hasFocus()) {
+        if (event.chat.unread && get().activeChatId === event.chat.id && document.hasFocus() && !keptUnread.has(event.chat.id)) {
           void window.galaxy.chats.markRead(event.chat.id)
         }
         break
@@ -495,7 +496,7 @@ export const useStore = create<State>((set, get) => {
         break
       case 'open-panel':
         if (event.chatId === get().activeChatId) {
-          if (event.tabId) get().addPanelTab({ id: event.tabId, type: event.pane, title: event.pane === 'terminal' ? 'Terminal' : 'Review', cwd: event.cwd, chatId: event.chatId })
+          if (event.tabId) get().addPanelTab({ id: event.tabId, type: event.pane, title: event.pane === 'terminal' ? 'Terminal' : 'Changes', cwd: event.cwd, chatId: event.chatId })
           else void get().createPanelTab(event.pane, event.cwd)
         }
         break
@@ -568,6 +569,7 @@ export const useStore = create<State>((set, get) => {
     sidebarOpen: true,
     overviewOpen: false,
     panelOpen: false,
+    mainAgent: null,
     panelTab: '',
     panelTabs: [],
     closingSideTab: null,
@@ -623,7 +625,8 @@ export const useStore = create<State>((set, get) => {
     },
 
     selectChat(chatId) {
-      set({ ...swapPanels(chatId), activeChatId: chatId })
+      if (chatId) keptUnread.delete(chatId)
+      set({ ...swapPanels(chatId), activeChatId: chatId, mainAgent: null })
       if (!chatId) return
       if (!get().items[chatId] && !itemLoads.has(chatId)) {
         const pending: ChatEvent[] = []
@@ -921,7 +924,7 @@ export const useStore = create<State>((set, get) => {
         const id = type === 'terminal' ? await window.galaxy.terminal.create(directory) : `review:${get().activeChatId ?? directory}`
         const existing = get().panelTabs.find((tab) => tab.id === id)
         if (existing && existing.id !== replaceId) { if (replaceId) get().closePanelTab(replaceId); get().setPanel(true, id) }
-        else add({ id, type, title: type === 'terminal' ? 'Terminal' : 'Review', cwd: directory, chatId: get().activeChatId })
+        else add({ id, type, title: type === 'terminal' ? 'Terminal' : 'Changes', cwd: directory, chatId: get().activeChatId })
       } catch (error) { get().notify(error instanceof Error ? error.message : String(error), 'error') }
     },
 
@@ -1001,7 +1004,10 @@ export const useStore = create<State>((set, get) => {
     },
 
     openAgent(chatId, agentId, title, root) {
-      get().addPanelTab({ id: `agent:${chatId}:${agentId}`, type: 'agent', title, chatId, agentId, root })
+      // Subagents open in the main area as a tab beside the chat's title, not in the side panel.
+      void title
+      void root
+      set({ mainAgent: agentId, activeChatId: chatId })
     },
 
     setPanel(open, tab) {

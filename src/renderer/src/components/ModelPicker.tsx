@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronLeft, ChevronRight, RotateCcw, Search, Settings2, Sparkles, Zap } from 'lucide-react'
+import { Check, ChevronDown, ChevronLeft, ChevronRight, RotateCcw, Search, Sparkles, Zap } from 'lucide-react'
 import { AUTO_MODEL, autoPickerStops, isAcpAutoName, needsCredits, PREMIUM_MODEL, type ProviderId } from '@shared/catalog'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { AcpLibrary } from '@shared/acp-registry'
@@ -226,11 +226,11 @@ function StopSlider({ stops, index, label, ariaLabel, ultra, labels, onSelect }:
       onPointerMove={(event) => {
         if (event.buttons === 1) fromPointer(event)
       }}
-      className={cn('relative w-full cursor-pointer touch-none rounded-full bg-active outline-none', ultra && 'aurora-glow')}
+      className={cn('relative w-full cursor-pointer touch-none rounded-full bg-active outline-none')}
       style={{ height: TRACK_HEIGHT }}
     >
       <div
-        className={cn('slider-fill absolute inset-y-0 left-0 rounded-full', ultra ? 'aurora-fill' : 'bg-[var(--slider)]')}
+        className={cn('slider-fill absolute inset-y-0 left-0 rounded-full', ultra ? 'bg-ultra' : 'bg-[var(--slider)]')}
         style={{ width: `calc(${at(index)} + ${INSET}px)` }}
       />
       {stops.map((stop, i) => (
@@ -361,9 +361,8 @@ function optionSummary(model: ResolvedModel, options: { effort: Effort | null; f
 /** Opens Settings > Models, below a divider at the foot of either picker's list. */
 function ConfigureModels({ onOpen }: { onOpen(): void }): ReactNode {
   return (
-    <div className="shrink-0 border-t border-line p-1">
-      <button type="button" onClick={() => { onOpen(); useStore.setState({ settingsOpen: 'models' }) }} className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[12px] text-muted transition-colors hover:bg-hover hover:text-fg">
-        <Settings2 size={13} className="shrink-0" />
+    <div className="shrink-0 border-t border-line">
+      <button type="button" onClick={() => { onOpen(); useStore.setState({ settingsOpen: 'models' }) }} className="flex h-10 w-full items-center px-3.5 text-left text-[13px] text-muted transition-colors hover:text-fg">
         <span>Configure models</span>
       </button>
     </div>
@@ -371,14 +370,14 @@ function ConfigureModels({ onOpen }: { onOpen(): void }): ReactNode {
 }
 
 function MenuHeading({ children }: { children: ReactNode }): ReactNode {
-  return <div className="px-2 pb-0.5 pt-1.5 text-[10.5px] text-subtle">{children}</div>
+  return <div className="flex h-[26px] items-center px-2 text-[13px] text-subtle">{children}</div>
 }
 
 function MenuRow({ label, checked, onClick, className }: { label: ReactNode; checked: boolean; onClick(): void; className?: string }): ReactNode {
   return (
-    <button type="button" onClick={onClick} className={cn('flex h-6 w-full items-center gap-2 rounded-md px-2 text-left text-[12px] transition-colors hover:bg-hover', className ?? 'text-fg')}>
+    <button type="button" onClick={onClick} className={cn('flex h-[30px] w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] transition-colors hover:bg-hover', className ?? 'text-fg')}>
       <span className="min-w-0 flex-1 truncate">{label}</span>
-      {checked && <Check size={12} className="shrink-0 text-muted" />}
+      {checked && <Check size={13} className="shrink-0 text-fg" />}
     </button>
   )
 }
@@ -468,9 +467,9 @@ function usePickerSource(): ReturnType<typeof useRunConfig> & {
   }
 }
 
-function UltraModeSwitch({ checked, onChange }: { checked: boolean; onChange(on: boolean): void }): ReactNode {
+function UltraModeSwitch({ checked, onChange, className }: { checked: boolean; onChange(on: boolean): void; className?: string }): ReactNode {
   return (
-    <div className="flex h-7 items-center justify-between text-[12px]">
+    <div className={cn('flex items-center justify-between', className ?? 'h-7 text-[12px]')}>
       <span className={cn(checked ? 'font-medium text-ultra' : 'text-fg')}>Ultra Mode</span>
       <Switch checked={checked} onChange={onChange} label="Ultra Mode" glow />
     </div>
@@ -486,12 +485,32 @@ function ListPicker({ noUltra }: { noUltra: boolean }): ReactNode {
   const [query, setQuery] = useState('')
   /** The model whose options menu is open; it opens from the row's Edit button. */
   const [editing, setEditing] = useState<string | null>(null)
-  /** Vertical center of the row whose Edit opened the options, so they open around it. */
+  /** Top of the row whose Edit opened the options, measured in the list's content, so they stay level with it as the list scrolls. */
   const [editCenter, setEditCenter] = useState(0)
   const listBox = useRef<HTMLDivElement>(null)
   const sideBox = useRef<HTMLDivElement>(null)
   const [sideTop, setSideTop] = useState(0)
   const [sideOnLeft, setSideOnLeft] = useState(false)
+  const [listScroll, setListScroll] = useState(0)
+  /** The list's scroll thumb, drawn over the rows instead of taking a strip beside them. */
+  const [thumb, setThumb] = useState<{ top: number; height: number } | null>(null)
+  const updateThumb = useCallback((): void => {
+    const list = listBox.current
+    if (!list || list.scrollHeight <= list.clientHeight + 1) { setThumb(null); return }
+    const height = Math.max(24, (list.clientHeight * list.clientHeight) / list.scrollHeight)
+    const top = (list.scrollTop / (list.scrollHeight - list.clientHeight)) * (list.clientHeight - height)
+    setThumb({ top, height })
+  }, [])
+  useLayoutEffect(() => {
+    if (!open) return
+    const list = listBox.current
+    if (!list) return
+    updateThumb()
+    const observer = new ResizeObserver(updateThumb)
+    observer.observe(list)
+    if (list.firstElementChild) Array.from(list.children).forEach((child) => observer.observe(child))
+    return () => observer.disconnect()
+  }, [open, updateThumb])
   /** Height left for the models: the whole picker, search to Configure models, scrolls as one when the window is short. */
   const [listHeight, setListHeight] = useState(280)
   useLayoutEffect(() => {
@@ -499,8 +518,8 @@ function ListPicker({ noUltra }: { noUltra: boolean }): ReactNode {
     const measure = (): void => {
       const rect = anchor.current?.getBoundingClientRect()
       if (!rect) return
-      // The popover opens below, or above when there is more room there; 16px of margins and gap, ~64px of search and Auto.
-      const room = Math.max(window.innerHeight - rect.bottom, rect.top) - 16 - 64
+      // The popover opens below, or above when there is more room there; 16px of margins and gap, ~72px of search and Auto.
+      const room = Math.max(window.innerHeight - rect.bottom, rect.top) - 16 - 72
       setListHeight(Math.max(80, Math.min(280, room)))
     }
     measure()
@@ -515,28 +534,29 @@ function ListPicker({ noUltra }: { noUltra: boolean }): ReactNode {
   // Effort and speed in words, such as "High Fast", instead of the slider style's icons.
   const label = auto ? autoTier(model) : !model ? '' : optionSummary(model, { effort, fast, ultrafast, context })
   // With Auto on there is no search box, so a search left from before must not keep the list open.
-  const needle = auto ? '' : query.trim().toLowerCase()
+  const needle = query.trim().toLowerCase()
   const autoKey = config.acp ? models.find((m) => m.auto)?.key : subscription === 'Default' ? AUTO_MODEL.key : undefined
   const showAuto = !!autoKey && !needle
   const showUltra = !!model && !auto && !noUltra
   const { locked, note, isLocked } = useCreditLock()
-  const visible = models.filter((m) => m.enabled && !m.auto && !isLocked(m) && m.subscription === subscription && (!needle || m.name.toLowerCase().includes(needle) || m.id.toLowerCase().includes(needle)))
+  // Searching lists every model, including the ones turned off; otherwise only the enabled ones of the subscription.
+  const visible = models.filter((m) => !m.auto && (needle ? m.name.toLowerCase().includes(needle) || m.id.toLowerCase().includes(needle) : m.enabled && !isLocked(m) && m.subscription === subscription))
   const current = { effort, ultra, fast, ultrafast }
-  // Open the options around the Edit row, kept within the list's height.
+  // Open the options level with the Edit row, moved up only when they would run off the bottom of the window.
   useLayoutEffect(() => {
     if (!open || !editing) return
     const measure = (): void => {
       const side = sideBox.current?.offsetHeight ?? 0
       const list = listBox.current
       if (!list) return
-      setSideTop(Math.max(0, Math.min(editCenter - side / 2, list.offsetHeight - side)))
       const rect = list.getBoundingClientRect()
-      setSideOnLeft(window.innerWidth - rect.right < 180 + 6 + 8 && rect.left > window.innerWidth - rect.right)
+      setSideTop(Math.max(8 - rect.top, Math.min(editCenter - list.scrollTop, window.innerHeight - 8 - rect.top - side)))
+      setSideOnLeft(window.innerWidth - rect.right < 200 + 6 + 8 && rect.left > window.innerWidth - rect.right)
     }
     measure()
     window.addEventListener('resize', measure)
     return () => window.removeEventListener('resize', measure)
-  }, [open, editing, editCenter, model?.key])
+  }, [open, editing, editCenter, listScroll, model?.key])
   const hasOptions = (entry: ResolvedModel): boolean => entry.efforts.length > 0 || entry.fastMode || !!entry.contextOptions?.length
   const side = model && !auto && editing === model.key && hasOptions(model)
   return (
@@ -546,24 +566,40 @@ function ListPicker({ noUltra }: { noUltra: boolean }): ReactNode {
         type="button"
         aria-expanded={open}
         onClick={() => { setEditing(null); setOpen((value) => !value) }}
-        className={cn('flex h-7 min-w-0 items-center gap-1.5 rounded-lg px-2 text-[12.5px] text-muted transition-colors hover:bg-hover hover:text-fg', open && 'bg-hover text-fg', ultra && 'aurora-ring')}
+        className={cn('flex h-6 min-w-0 items-center gap-1.5 rounded-full px-2 text-[13px] text-muted transition-colors hover:bg-hover hover:text-fg', open && 'bg-hover text-fg')}
       >
         <span className="truncate">{model ? (model.auto ? 'Auto' : model.name) : 'Select a model'}</span>
-        {label && <span className={cn('shrink-0', ultra ? 'aurora-text font-medium' : 'text-subtle')}>{label}</span>}
+        {label && <span className="shrink-0 text-subtle">{label}</span>}
+        {ultra && <span className="shrink-0 text-ultra">Ultra</span>}
         <ChevronDown size={12} className={cn('picker-chevron shrink-0 text-subtle', open && 'rotate-180')} />
       </button>
       <Popover open={open} onClose={() => setOpen(false)} anchor={anchor} placement="bottom-end" offset={8} className="flex! items-start gap-1.5 bg-transparent! shadow-none!">
-        <div ref={listBox} className="picker-scroll flex w-[228px] shrink-0 flex-col overflow-y-auto overscroll-contain rounded-lg bg-elev shadow-pop" style={{ maxHeight: listHeight + 64 + 37 }}>
-          {!auto && <input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search models" className="h-8 shrink-0 bg-transparent px-3 text-[12px] placeholder:text-subtle" />}
+        <div ref={listBox} onScroll={(event) => { updateThumb(); setListScroll(event.currentTarget.scrollTop) }} className="picker-scroll peer/list flex w-[228px] shrink-0 flex-col overflow-y-auto overscroll-contain rounded-2xl bg-elev shadow-pop" style={{ maxHeight: listHeight + 72 + 41 }}>
+          {(
+            <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-3.5">
+              <Search size={14} className="shrink-0 text-subtle" />
+              <input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search models" className="h-full min-w-0 flex-1 bg-transparent text-[13px] placeholder:text-subtle" />
+            </div>
+          )}
           {(showAuto || showUltra) && (
-            <div className="shrink-0 border-b border-line px-3 text-[12px]">
+            <div className="mx-3 shrink-0 border-b border-line px-0.5 py-0.5 text-[13px]">
               {showAuto && (
-                <div className="flex h-8 items-center justify-between">
-                  <span>Auto</span>
-                  <Switch checked={auto} onChange={(on) => config.pick(on ? autoKey! : ((visible.find((m) => m.key === lastManualKey) ?? visible[0])?.key ?? autoKey!))} label="Auto" />
-                </div>
+                auto ? (
+                  <div className="-mx-2 my-1 rounded-xl bg-active px-3 py-2.5">
+                    <div className="flex h-6 items-center justify-between">
+                      <span className="text-[13px] text-fg">Auto</span>
+                      <Switch checked={auto} onChange={(on) => config.pick(on ? autoKey! : ((visible.find((m) => m.key === lastManualKey) ?? visible[0])?.key ?? autoKey!))} label="Auto" />
+                    </div>
+                    <p className="truncate text-[12.5px] leading-snug text-muted">{models.find((m) => m.key === autoKey)?.description ?? 'Balanced quality and speed for everyday work'}</p>
+                  </div>
+                ) : (
+                  <div className="flex h-[30px] items-center justify-between">
+                    <span>Auto</span>
+                    <Switch checked={auto} onChange={(on) => config.pick(on ? autoKey! : ((visible.find((m) => m.key === lastManualKey) ?? visible[0])?.key ?? autoKey!))} label="Auto" />
+                  </div>
+                )
               )}
-              {showUltra && <UltraModeSwitch checked={ultra} onChange={(on) => config.setOptions({ ultra: on })} />}
+              {showUltra && <UltraModeSwitch checked={ultra} onChange={(on) => config.setOptions({ ultra: on })} className="h-[30px] text-[13px]" />}
               {/* With Auto on, the slider picks Free or an OpenRouter Auto Router tier. */}
               {auto && <>
                 {!locked && !config.acp && model && <div className="pb-1 pt-1"><AutoTabs model={model} onPick={config.pick} /></div>}
@@ -572,7 +608,7 @@ function ListPicker({ noUltra }: { noUltra: boolean }): ReactNode {
             </div>
           )}
           {/* Auto and Premium pick the model themselves, so the list stays closed until it is turned off or a search starts. */}
-          {(!auto || !!needle) && <div className="shrink-0 p-1">
+          {(!auto || !!needle) && <div className="shrink-0 p-[5px]">
             {visible.length === 0 && <div className="px-3 py-6 text-center text-[12px] text-subtle">{subscription ? 'No models match.' : 'Choose a signed-in subscription or Galaxy.'}</div>}
             {visible.map((entry) => {
               const checked = entry.key === model?.key
@@ -582,26 +618,26 @@ function ListPicker({ noUltra }: { noUltra: boolean }): ReactNode {
               const defaultUltrafast = defaultFast && entry.ultrafastMode && entry.defaultSpeed === 'Ultrafast'
               const isDefault = (options.effort ?? entry.defaultEffort) === entry.defaultEffort && options.fast === defaultFast && options.ultrafast === defaultUltrafast && (options.context == null || options.context === (entry.contextOptions?.[0] ?? entry.contextWindow))
               return (
-                <div key={entry.key} className="group/model flex h-6 w-full items-center rounded-md transition-colors hover:bg-hover">
-                  <button type="button" onClick={() => { config.pick(entry.key); setEditing(null) }} className="flex h-full min-w-0 flex-1 items-center gap-2 pl-2 text-left text-[12px] text-fg">
+                <div key={entry.key} className="group/model flex h-[30px] w-full items-center rounded-lg transition-colors hover:bg-hover">
+                  <button type="button" onClick={() => { config.pick(entry.key); setEditing(null) }} className="flex h-full min-w-0 flex-1 items-center gap-2 pl-2 text-left text-[13px] text-fg">
                     <span className="min-w-0 flex-1 truncate">{entry.name}{summary && <span className="text-subtle"> {summary}</span>}</span>
                   </button>
                   {/* The far right shows a check on the picked model; hovering swaps it for Edit, which opens the model's options. */}
-                  <span className="mx-1 flex h-5 w-14 shrink-0 items-center justify-end gap-0.5">
+                  <span className="mx-1 flex h-6 min-w-5 shrink-0 items-center justify-end gap-0.5">
                     {hasOptions(entry) && !isDefault && (
                       <button
                         type="button"
                         title="Reset to defaults"
                         aria-label={`Reset ${entry.name} to defaults`}
                         onClick={() => config.reset(entry.key)}
-                        className="hidden h-5 w-5 shrink-0 items-center justify-center rounded text-muted hover:text-fg group-hover/model:flex group-focus-within/model:flex"
+                        className="hidden h-6 w-6 shrink-0 items-center justify-center rounded text-muted hover:text-fg group-hover/model:flex group-focus-within/model:flex"
                       >
-                        <RotateCcw size={12} />
+                        <RotateCcw size={13} />
                       </button>
                     )}
-                    {checked && editing !== entry.key && <Check size={12} className={cn('mr-1 text-muted', hasOptions(entry) && 'group-hover/model:hidden')} />}
+                    {checked && editing !== entry.key && <Check size={13} className={cn('mr-0.5 text-muted', hasOptions(entry) && 'group-hover/model:hidden')} />}
                     {hasOptions(entry) && (
-                      <button type="button" onClick={(event) => { if (!checked) config.pick(entry.key); const row = event.currentTarget.closest('.group\\/model') as HTMLElement; const box = listBox.current!.getBoundingClientRect(); const rect = row.getBoundingClientRect(); setEditCenter(rect.top - box.top + rect.height / 2); setEditing((value) => value === entry.key ? null : entry.key) }} className={cn('h-5 rounded px-1.5 text-[11px] text-muted hover:text-fg', editing === entry.key ? 'text-fg' : 'hidden group-hover/model:block')}>Edit</button>
+                      <button type="button" onClick={(event) => { if (!checked) config.pick(entry.key); const row = event.currentTarget.closest('.group\\/model') as HTMLElement; const box = listBox.current!.getBoundingClientRect(); const rect = row.getBoundingClientRect(); setEditCenter(rect.top - box.top + listBox.current!.scrollTop); setEditing((value) => value === entry.key ? null : entry.key) }} className={cn('h-6 rounded px-1 text-[13px] text-muted hover:text-fg', editing === entry.key ? 'text-fg' : 'hidden group-hover/model:block')}>Edit</button>
                     )}
                   </span>
                 </div>
@@ -610,23 +646,24 @@ function ListPicker({ noUltra }: { noUltra: boolean }): ReactNode {
           </div>}
           {(!auto || !!needle) && !config.acp && <ConfigureModels onOpen={() => setOpen(false)} />}
         </div>
+        {thumb && <div aria-hidden="true" className="pointer-events-none absolute left-[222px] w-[4px] rounded-full bg-fg/15 opacity-0 transition-opacity peer-hover/list:opacity-100" style={{ top: thumb.top + 3, height: thumb.height - 6 }} />}
         {/* Keep options out of the popover's measured width so toggling Edit never moves the model list. */}
         {side && (
-          <div ref={sideBox} style={{ top: sideTop, ...(sideOnLeft ? { right: 'calc(100% + 6px)' } : { left: 'calc(100% + 6px)' }) }} className="absolute w-[180px] rounded-lg bg-elev p-1 shadow-pop">
+          <div ref={sideBox} style={{ top: sideTop, ...(sideOnLeft ? { right: 'calc(100% - 12px)' } : { left: 'calc(100% - 12px)' }) }} className="absolute w-[200px] rounded-2xl bg-elev p-[5px] shadow-pop">
             {!!model.contextOptions?.length && <>
               <MenuHeading>Context</MenuHeading>
               {model.contextOptions.map((size) => <MenuRow key={size} label={contextLabel(size)} checked={(context != null && model.contextOptions?.includes(context) ? context : model.contextOptions?.[0]) === size} onClick={() => config.setOptions({ context: size })} />)}
             </>}
             {model.efforts.length > 0 && <>
-              {!!model.contextOptions?.length && <div className="my-1 border-t border-line" />}
+              {!!model.contextOptions?.length && <div className="mx-2 my-1 border-t border-line" />}
               <MenuHeading>Effort</MenuHeading>
               {model.efforts.map((value) => <MenuRow key={value} label={EFFORT_LABELS[value]} checked={!ultra && (effort ?? model.defaultEffort) === value} onClick={() => config.setOptions({ effort: value })} />)}
             </>}
             {model.fastMode && <>
-              <div className="my-1 border-t border-line" />
+              <div className="mx-2 my-1 border-t border-line" />
               <MenuHeading>Options</MenuHeading>
-              <div className="flex h-6 items-center justify-between rounded-md px-2 text-[12px] text-fg transition-colors hover:bg-hover"><span>Fast</span><Switch checked={fast && !ultrafast} onChange={(on) => config.setOptions({ fast: on, ultrafast: false })} label="Fast" /></div>
-              {model.ultrafastMode && <div className="flex h-6 items-center justify-between rounded-md px-2 text-[12px] text-fg transition-colors hover:bg-hover"><span>Ultrafast</span><Switch checked={ultrafast} onChange={(on) => config.setOptions({ fast: on, ultrafast: on })} label="Ultrafast" /></div>}
+              <div className="flex h-[30px] items-center justify-between rounded-lg px-2 text-[13px] text-fg transition-colors hover:bg-hover"><span>Fast</span><Switch checked={fast && !ultrafast} onChange={(on) => config.setOptions({ fast: on, ultrafast: false })} label="Fast" /></div>
+              {model.ultrafastMode && <div className="flex h-[30px] items-center justify-between rounded-lg px-2 text-[13px] text-fg transition-colors hover:bg-hover"><span>Ultrafast</span><Switch checked={ultrafast} onChange={(on) => config.setOptions({ fast: on, ultrafast: on })} label="Ultrafast" /></div>}
             </>}
           </div>
         )}
@@ -691,14 +728,13 @@ function SliderPicker({ noUltra }: { noUltra: boolean }): ReactNode {
           }
         }}
         className={cn(
-          'flex h-7 min-w-0 items-center gap-1.5 rounded-lg px-2 text-[12.5px] text-muted transition-colors hover:bg-hover hover:text-fg',
-          open && 'bg-hover text-fg',
-          ultra && 'aurora-ring'
+          'flex h-6 min-w-0 items-center gap-1.5 rounded-full px-2 text-[13px] text-muted transition-colors hover:bg-hover hover:text-fg',
+          open && 'bg-hover text-fg'
         )}
       >
         {!auto && speedIcon}
         <span className="truncate">{model ? (model.auto ? 'Auto' : model.name) : 'Select a model'}</span>
-        {label && (auto || ultra || effort) && <span className={cn('shrink-0', ultra ? 'aurora-text font-medium' : 'text-subtle')}>{label}</span>}
+        {label && (auto || ultra || effort) && <span className={cn('shrink-0', ultra ? 'font-medium text-ultra' : 'text-subtle')}>{label}</span>}
         <ChevronDown size={12} className={cn('picker-chevron shrink-0 text-subtle', open && 'rotate-180')} />
       </button>
       <Popover open={open} onClose={close} anchor={anchor} placement="top-end" offset={8} className={cn('overflow-hidden rounded-2xl!', listing || !model ? 'w-[264px]' : 'w-[228px]')}>
@@ -738,7 +774,7 @@ function SliderPicker({ noUltra }: { noUltra: boolean }): ReactNode {
                 aria-label="Choose a model"
                 className="min-w-0 flex-1 rounded-lg px-1 pb-1 text-center transition-colors hover:bg-hover"
               >
-                <span className={cn('block text-[13px] font-semibold leading-6', ultra ? 'aurora-text' : hasEffort ? 'text-[var(--slider)]' : 'text-fg')}>{label || 'Auto'}</span>
+                <span className={cn('block text-[13px] font-semibold leading-6', ultra ? 'text-ultra' : hasEffort ? 'text-[var(--slider)]' : 'text-fg')}>{label || 'Auto'}</span>
                 <span className="-mt-1 flex max-w-full items-center justify-center gap-0.5 text-[11.5px] leading-4 text-muted">
                   <span className="truncate">{auto ? 'Choose a model' : model.name}</span>
                   <ChevronRight size={11} className="shrink-0 opacity-70" />
