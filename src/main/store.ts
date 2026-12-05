@@ -69,7 +69,6 @@ function defaultSettings(): Settings {
     inlineModelId: null,
     instantCommit: false,
     instantPush: false,
-    modelPickerStyle: 'default',
     ultraMode: true,
     commitMessageModelId: null,
     autoApprovalModelId: null,

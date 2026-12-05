@@ -1,6 +1,6 @@
-import { Check, ChevronDown, ChevronLeft, ChevronRight, RotateCcw, Search, Sparkles, Zap } from 'lucide-react'
+import { Check, ChevronDown, ChevronLeft, RotateCcw, Search, Sparkles, Zap } from 'lucide-react'
 import { AUTO_MODEL, autoPickerStops, isAcpAutoName, needsCredits, PREMIUM_MODEL, type ProviderId } from '@shared/catalog'
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AcpLibrary } from '@shared/acp-registry'
 import { EFFORT_LABELS, type AcpConfigOption, type Effort, type ResolvedModel, type Subscription } from '@shared/types'
 import { cn } from '../lib/utils'
@@ -23,25 +23,8 @@ export const SUBSCRIPTION_LABELS: Record<Subscription, string> = {
 }
 
 
-const TRACK_HEIGHT = 22
-const THUMB = 22
 /** Distance from each end of the track to its first and last stop. */
-const INSET = TRACK_HEIGHT / 2
 
-interface EffortSliderProps {
-  model: ResolvedModel
-  effort: Effort | null
-  onChange(next: { effort?: Effort }): void
-}
-
-/** A pill slider over the model's reasoning efforts. */
-function EffortSlider({ model, effort, onChange }: EffortSliderProps): ReactNode {
-  const stops = model.efforts
-  const index = Math.max(0, stops.indexOf(effort ?? model.defaultEffort ?? model.efforts[0]))
-  return <StopSlider stops={stops} index={index} label={EFFORT_LABELS[stops[index]]} ariaLabel="Reasoning effort" ultra={false} onSelect={(stop) => onChange({ effort: stop as Effort })} />
-}
-
-/** The stop Auto is on, shown after its name like an effort: Free, Cost, Balanced and so on. */
 function autoTier(model: ResolvedModel | null): string {
   // An ACP agent's Auto has no stops.
   if (!model?.auto || model.key.startsWith('acp:')) return ''
@@ -54,205 +37,32 @@ function useAutoStops(): { key: string; name: string }[] {
   return useMemo(() => autoPickerStops(settings), [settings])
 }
 
-/** The stop Auto is on. With no stop picked, it sits where Balanced is, or on the first stop when Balanced is hidden. */
-function autoIndex(entries: { key: string; name: string }[], model: ResolvedModel): number {
-  const found = entries.findIndex((entry) => entry.key === model.key)
-  return found >= 0 ? found : Math.max(0, entries.findIndex((entry) => entry.name === 'Balanced'))
-}
 
-/** Full names show for up to three stops, Free included, and only while their names fit on one line. Otherwise the picker falls back to dots. */
-const NAMED_STOPS_MAX = 3
-const NAMED_STOPS_CHARS = 24
-
-function namedStopsFit(entries: { name: string }[]): boolean {
-  return entries.length <= NAMED_STOPS_MAX && entries.reduce((total, entry) => total + entry.name.length, 0) <= NAMED_STOPS_CHARS
-}
-
-/** Auto's stops with their full names, one button each. */
-function AutoNamedStops({ entries, model, onPick }: { entries: { key: string; name: string }[]; model: ResolvedModel; onPick(key: string): void }): ReactNode {
-  return (
-    <div role="radiogroup" aria-label="Auto routing" className="flex gap-0.5 rounded-md bg-hover p-0.5">
-      {entries.map((entry) => {
-        const on = entry.key === model.key
-        return (
-          <button
-            key={entry.key}
-            type="button"
-            role="radio"
-            aria-checked={on}
-            onClick={() => onPick(entry.key)}
-            className={cn('h-6 flex-auto whitespace-nowrap rounded px-1.5 text-[12px] transition-colors', on ? 'bg-elev text-fg shadow-[0_0_0_1px_var(--border)]' : 'text-muted hover:text-fg')}
-          >
-            {entry.name}
-          </button>
-        )
-      })}
-    </div>
-  )
-}
 
 /** Auto's slider: Free, then the router tiers chosen in Settings. */
-function AutoSlider({ model, onPick }: { model: ResolvedModel; onPick(key: string): void }): ReactNode {
+/** The tier Auto routes to, as a plain label beside the title; opens a small list of the tiers to pick from. */
+function AutoTierDropdown({ model, onPick }: { model: ResolvedModel; onPick(key: string): void }): ReactNode {
   const entries = useAutoStops()
-  const index = autoIndex(entries, model)
-  return <StopSlider stops={entries.map((entry) => entry.key)} index={index} label={entries[index].name} ariaLabel="Auto routing" ultra={false} labels={entries.map((entry) => entry.name)} onSelect={onPick} />
-}
-
-/** Auto's stops as a card that slides along a bar of dots, built like StopSlider: the card follows the pointer and glides between stops. */
-function AutoTabs({ model, onPick }: { model: ResolvedModel; onPick(key: string): void }): ReactNode {
-  const entries = useAutoStops()
-  const index = autoIndex(entries, model)
-  const last = entries.length - 1
-  const track = useRef<HTMLDivElement>(null)
-  const CARD_WIDTH = 84
-  const CARD_HEIGHT = 22
-  const PAD = 2
-  /** The card's centre travels between these insets, so the dots on both sides stay visible beside it. */
-  const inset = PAD + CARD_WIDTH / 2
-  const step = `((100% - ${CARD_WIDTH + PAD * 2}px) / ${last})`
-  /** Left edge of the card, and of each dot's slot: dots past the card shift right by the card's width less one step. */
-  const cardLeft = `calc(${PAD}px + ${step} * ${index})`
-  const dotAt = (i: number): string => `calc(${PAD}px + ${step} * ${i + 0.5}${i > index ? ` + ${CARD_WIDTH}px - ${step}` : ''})`
-
-  const fromPointer = (event: PointerEvent): void => {
-    const el = track.current
-    if (!el) return
-    const rect = el.getBoundingClientRect()
-    const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left - inset) / (rect.width - inset * 2)))
-    const next = Math.round(ratio * last)
-    if (next !== index) onPick(entries[next].key)
-  }
-
-  const onKey = (event: KeyboardEvent): void => {
-    const step = event.key === 'ArrowRight' || event.key === 'ArrowUp' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -1 : 0
-    if (!step) return
-    event.preventDefault()
-    onPick(entries[Math.max(0, Math.min(last, index + step))].key)
-  }
-
-  if (namedStopsFit(entries)) return <AutoNamedStops entries={entries} model={model} onPick={onPick} />
+  const [open, setOpen] = useState(false)
+  const anchor = useRef<HTMLButtonElement>(null)
+  const current = entries.find((entry) => entry.key === model.key)?.name ?? model.name
   return (
-    <div
-      ref={track}
-      role="slider"
-      tabIndex={0}
-      aria-label="Auto routing"
-      aria-valuemin={0}
-      aria-valuemax={last}
-      aria-valuenow={index}
-      aria-valuetext={entries[index].name}
-      onKeyDown={onKey}
-      onPointerDown={(event) => {
-        event.currentTarget.setPointerCapture(event.pointerId)
-        fromPointer(event)
-      }}
-      onPointerMove={(event) => {
-        if (event.buttons === 1) fromPointer(event)
-      }}
-      className="relative w-full cursor-pointer touch-none select-none rounded-md bg-hover outline-none"
-      style={{ height: CARD_HEIGHT + 4 }}
-    >
-      {entries.map((entry, i) => (
-        <span key={entry.key} title={entry.name} className="slider-thumb absolute top-1/2 -translate-x-1/2 -translate-y-1/2 text-[12px] leading-none text-subtle" style={{ left: dotAt(i) }}>·</span>
-      ))}
-      <span
-        className="slider-thumb absolute top-1/2 flex -translate-y-1/2 items-center justify-center rounded-[5px] bg-elev text-[12px] text-fg shadow-[0_0_0_1px_var(--border)]"
-        style={{ left: cardLeft, width: CARD_WIDTH, height: CARD_HEIGHT }}
-      >
-        {entries[index].name}
-      </span>
-    </div>
+    <>
+      <button ref={anchor} type="button" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(!open)} className={cn('flex h-6 items-center rounded-md text-[13px] leading-none transition-colors hover:text-fg', open ? 'text-fg' : 'text-muted')}>
+        <span className="max-w-[120px] truncate">{current}</span>
+      </button>
+      <Popover open={open} onClose={() => setOpen(false)} anchor={anchor} placement="bottom-end" offset={6} className="w-[160px] p-1">
+        {entries.map((entry) => (
+          <button key={entry.key} type="button" role="option" aria-selected={entry.key === model.key} onClick={() => { setOpen(false); onPick(entry.key) }} className="flex h-[30px] w-full items-center justify-between rounded-lg px-2 text-left text-[13px] text-fg transition-colors hover:bg-hover">
+            <span className="truncate">{entry.name}</span>
+            {entry.key === model.key && <Check size={13} className="shrink-0 text-muted" />}
+          </button>
+        ))}
+      </Popover>
+    </>
   )
 }
 
-interface StopSliderProps {
-  stops: string[]
-  index: number
-  label: string
-  ariaLabel: string
-  ultra: boolean
-  /** Names shown on hover for each stop. */
-  labels?: string[]
-  onSelect(stop: string): void
-}
-
-function StopSlider({ stops, index, label, ariaLabel, ultra, labels, onSelect }: StopSliderProps): ReactNode {
-  const track = useRef<HTMLDivElement>(null)
-  const last = stops.length - 1
-  const select = useCallback(
-    (next: number) => {
-      onSelect(stops[Math.max(0, Math.min(last, next))])
-    },
-    [stops, last, onSelect]
-  )
-
-  const fromPointer = (event: PointerEvent): void => {
-    const el = track.current
-    if (!el || last === 0) return
-    const rect = el.getBoundingClientRect()
-    const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left - INSET) / (rect.width - INSET * 2)))
-    const next = Math.round(ratio * last)
-    if (next !== index) select(next)
-  }
-
-  const onKey = (event: KeyboardEvent): void => {
-    if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
-      event.preventDefault()
-      select(index + 1)
-    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
-      event.preventDefault()
-      select(index - 1)
-    }
-  }
-
-  // Stops are spread between the insets, so the thumb sits flush inside both ends.
-  const at = (i: number): string => (last === 0 ? `calc(100% - ${INSET}px)` : `calc(${INSET}px + (100% - ${INSET * 2}px) * ${i / last})`)
-
-  return (
-    <div
-      ref={track}
-      role="slider"
-      tabIndex={0}
-      aria-label={ariaLabel}
-      aria-valuemin={0}
-      aria-valuemax={last}
-      aria-valuenow={index}
-      aria-valuetext={label}
-      onKeyDown={onKey}
-      onPointerDown={(event) => {
-        event.currentTarget.setPointerCapture(event.pointerId)
-        fromPointer(event)
-      }}
-      onPointerMove={(event) => {
-        if (event.buttons === 1) fromPointer(event)
-      }}
-      className={cn('relative w-full cursor-pointer touch-none rounded-full bg-active outline-none')}
-      style={{ height: TRACK_HEIGHT }}
-    >
-      <div
-        className={cn('slider-fill absolute inset-y-0 left-0 rounded-full', ultra ? 'bg-ultra' : 'bg-[var(--slider)]')}
-        style={{ width: `calc(${at(index)} + ${INSET}px)` }}
-      />
-      {stops.map((stop, i) => (
-        <span
-          key={stop}
-          title={labels?.[i]}
-          className={cn(
-            'absolute top-1/2 h-[4px] w-[4px] -translate-x-1/2 -translate-y-1/2 rounded-full',
-            i <= index ? 'bg-transparent' : stop === 'ultra' ? 'bg-ultra' : 'bg-fg/30'
-          )}
-          style={{ left: at(i) }}
-        />
-      ))}
-      <span
-        className="slider-thumb absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.3),0_0_0_0.5px_rgba(0,0,0,0.12)]"
-        style={{ left: at(index), width: THUMB, height: THUMB }}
-      />
-    </div>
-  )
-}
-
-/** Models that cannot run while OpenRouter has nothing left to spend. */
 function useCreditLock(): { locked: boolean; note: boolean; isLocked(model: ResolvedModel): boolean } {
   const locked = useStore((s) => s.creditsLocked)
   const secrets = useStore((s) => s.secrets)
@@ -480,6 +290,7 @@ function UltraModeSwitch({ checked, onChange, className }: { checked: boolean; o
 let lastManualKey: string | null = null
 
 function ListPicker({ noUltra }: { noUltra: boolean }): ReactNode {
+  const creditsLocked = useStore((s) => s.creditsLocked)
   const anchor = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -532,7 +343,9 @@ function ListPicker({ noUltra }: { noUltra: boolean }): ReactNode {
   const auto = !!model?.auto
   if (model && !auto) lastManualKey = model.key
   // Effort and speed in words, such as "High Fast", instead of the slider style's icons.
-  const label = auto ? autoTier(model) : !model ? '' : optionSummary(model, { effort, fast, ultrafast, context })
+  // On the free tier the header says just "Auto"; the other tiers name themselves.
+  // The tier sits right after Auto ("Auto Free"); with credits used up, the header says just "Auto".
+  const label = auto ? (creditsLocked ? '' : autoTier(model)) : !model ? '' : optionSummary(model, { effort, fast, ultrafast, context })
   // With Auto on there is no search box, so a search left from before must not keep the list open.
   const needle = query.trim().toLowerCase()
   const autoKey = config.acp ? models.find((m) => m.auto)?.key : subscription === 'Default' ? AUTO_MODEL.key : undefined
@@ -585,12 +398,15 @@ function ListPicker({ noUltra }: { noUltra: boolean }): ReactNode {
             <div className="mx-3 shrink-0 border-b border-line px-0.5 py-0.5 text-[13px]">
               {showAuto && (
                 auto ? (
-                  <div className="-mx-2 my-1 rounded-xl bg-active px-3 py-2.5">
+                  <div className="relative -mx-2 my-1 rounded-xl bg-active px-3 py-2.5">
                     <div className="flex h-6 items-center justify-between">
-                      <span className="text-[13px] text-fg">Auto</span>
+                      <div className="flex min-w-0 items-center gap-1 text-[13px] text-fg">
+                        <span>Auto</span>
+                        {!locked && !config.acp && model && <AutoTierDropdown model={model} onPick={config.pick} />}
+                      </div>
                       <Switch checked={auto} onChange={(on) => config.pick(on ? autoKey! : ((visible.find((m) => m.key === lastManualKey) ?? visible[0])?.key ?? autoKey!))} label="Auto" />
                     </div>
-                    <p className="truncate text-[12.5px] leading-snug text-muted">{models.find((m) => m.key === autoKey)?.description ?? 'Balanced quality and speed for everyday work'}</p>
+                    <p className="truncate text-[12.5px] leading-snug text-muted">{models.find((m) => m.key === model.key)?.description ?? 'Balanced quality and speed for everyday work'}</p>
                   </div>
                 ) : (
                   <div className="flex h-[30px] items-center justify-between">
@@ -600,10 +416,8 @@ function ListPicker({ noUltra }: { noUltra: boolean }): ReactNode {
                 )
               )}
               {showUltra && <UltraModeSwitch checked={ultra} onChange={(on) => config.setOptions({ ultra: on })} className="h-[30px] text-[13px]" />}
-              {/* With Auto on, the slider picks Free or an OpenRouter Auto Router tier. */}
+              {/* With Auto on, pick Free or an OpenRouter Auto Router tier; the card describes the one picked. */}
               {auto && <>
-                {!locked && !config.acp && model && <div className="pb-1 pt-1"><AutoTabs model={model} onPick={config.pick} /></div>}
-                <p className="pb-2 pt-1 text-[11.5px] leading-snug text-subtle">{note && !config.acp ? CREDIT_LOCK_NOTE : model?.description}</p>
               </>}
             </div>
           )}
@@ -674,133 +488,5 @@ function ListPicker({ noUltra }: { noUltra: boolean }): ReactNode {
 
 /** Picks the style chosen in Settings > General > Composer. `noUltra` hides Ultra, for modes that cannot run with it. */
 export function ModelPicker({ noUltra = false }: { noUltra?: boolean }): ReactNode {
-  const style = useStore((s) => s.settings.modelPickerStyle ?? 'default')
-  return style === 'slider' ? <SliderPicker noUltra={noUltra} /> : <ListPicker noUltra={noUltra} />
-}
-
-/** The Slider style: one model, with an effort slider. */
-function SliderPicker({ noUltra }: { noUltra: boolean }): ReactNode {
-  const creditsLocked = useStore((s) => s.creditsLocked)
-  const { note: creditNote } = useCreditLock()
-  const anchor = useRef<HTMLButtonElement>(null)
-  const [open, setOpen] = useState(false)
-  const [listing, setListing] = useState(false)
-  const config = usePickerSource()
-  const { model, subscription, effort, fast, ultrafast } = config
-  const ultra = config.ultra && !noUltra
-
-  const close = useCallback(() => {
-    setOpen(false)
-  }, [])
-
-  const auto = !!model?.auto
-  const hasEffort = !!model && !auto && model.efforts.length > 0
-  const label = !model ? '' : auto ? autoTier(model) : ultra ? 'Ultra' : effort ? EFFORT_LABELS[effort] : 'Standard'
-  // Reset goes back to the model's DefaultSpeed from models.ts.
-  const defaultFast = !!model?.fastMode && (model.defaultSpeed === 'Fast' || model.defaultSpeed === 'Ultrafast')
-  const defaultUltrafast = defaultFast && !!model?.ultrafastMode && model.defaultSpeed === 'Ultrafast'
-  const isDefault = !!model && fast === defaultFast && ultrafast === defaultUltrafast && effort === model.defaultEffort
-  const speedIcon = ultrafast ? <UltrafastIcon /> : fast ? <FastIcon /> : null
-  // Off, Fast, then Ultrafast where the model has it.
-  const nextSpeed = (): { fast: boolean; ultrafast: boolean } =>
-    !fast ? { fast: true, ultrafast: false } : !ultrafast && model?.ultrafastMode ? { fast: true, ultrafast: true } : { fast: false, ultrafast: false }
-  const speedTitle = !model?.fastMode
-    ? 'This model has no Fast mode'
-    : ultrafast
-      ? 'Ultrafast is on. Fastest output, billed at the highest rate.'
-      : fast
-        ? model.ultrafastMode
-          ? 'Fast is on. Click again for Ultrafast.'
-          : 'Fast is on. Faster output, billed at a higher rate.'
-        : 'Turn on Fast'
-
-  return (
-    <>
-      <button
-        ref={anchor}
-        type="button"
-        aria-expanded={open}
-        onClick={() => {
-          if (open) close()
-          else {
-            setListing(false)
-            setOpen(true)
-          }
-        }}
-        className={cn(
-          'flex h-6 min-w-0 items-center gap-1.5 rounded-full px-2 text-[13px] text-muted transition-colors hover:bg-hover hover:text-fg',
-          open && 'bg-hover text-fg'
-        )}
-      >
-        {!auto && speedIcon}
-        <span className="truncate">{model ? (model.auto ? 'Auto' : model.name) : 'Select a model'}</span>
-        {label && (auto || ultra || effort) && <span className={cn('shrink-0', ultra ? 'font-medium text-ultra' : 'text-subtle')}>{label}</span>}
-        <ChevronDown size={12} className={cn('picker-chevron shrink-0 text-subtle', open && 'rotate-180')} />
-      </button>
-      <Popover open={open} onClose={close} anchor={anchor} placement="top-end" offset={8} className={cn('overflow-hidden rounded-2xl!', listing || !model ? 'w-[264px]' : 'w-[228px]')}>
-        {listing || !model ? (
-          <ModelList
-            models={config.models}
-            acp={!!config.acp}
-            current={model}
-            subscription={subscription}
-            onBack={() => (model ? setListing(false) : close())}
-            onClose={close}
-            onPick={(key) => {
-              config.pick(key)
-              setListing(false)
-            }}
-          />
-        ) : (
-          <div className="picker-view picker-view-back px-3 pb-3 pt-2">
-            <div className="flex items-start">
-              {auto ? <span className="-ml-1 h-6 w-6 shrink-0" /> : <button
-                type="button"
-                title={speedTitle}
-                disabled={!model.fastMode}
-                aria-label={ultrafast ? 'Ultrafast mode' : 'Fast mode'}
-                aria-pressed={fast}
-                onClick={() => config.setOptions(nextSpeed())}
-                className={cn(
-                  '-ml-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors disabled:opacity-25',
-                  fast ? 'text-fg hover:bg-hover' : 'text-muted hover:bg-hover hover:text-fg'
-                )}
-              >
-                {ultrafast ? <UltrafastIcon size={13.5} /> : fast ? <FastIcon size={13.5} /> : <Zap size={13.5} strokeWidth={1.5} />}
-              </button>}
-              <button
-                type="button"
-                onClick={() => setListing(true)}
-                aria-label="Choose a model"
-                className="min-w-0 flex-1 rounded-lg px-1 pb-1 text-center transition-colors hover:bg-hover"
-              >
-                <span className={cn('block text-[13px] font-semibold leading-6', ultra ? 'text-ultra' : hasEffort ? 'text-[var(--slider)]' : 'text-fg')}>{label || 'Auto'}</span>
-                <span className="-mt-1 flex max-w-full items-center justify-center gap-0.5 text-[11.5px] leading-4 text-muted">
-                  <span className="truncate">{auto ? 'Choose a model' : model.name}</span>
-                  <ChevronRight size={11} className="shrink-0 opacity-70" />
-                </span>
-              </button>
-              <button
-                type="button"
-                title="Reset to default"
-                disabled={auto || isDefault || (!hasEffort && fast === defaultFast && ultrafast === defaultUltrafast)}
-                onClick={() => config.setOptions({ ...(model.defaultEffort ? { effort: model.defaultEffort } : {}), fast: defaultFast, ultrafast: defaultUltrafast })}
-                className="-mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-25"
-              >
-                <RotateCcw size={13} />
-              </button>
-            </div>
-            {auto && !config.acp && !creditsLocked && <div className="mt-2.5"><AutoSlider model={model} onPick={config.pick} /></div>}
-            {(creditNote || model.description) && <p className="mt-2 px-1 text-center text-[11.5px] leading-snug text-subtle">{creditNote ? CREDIT_LOCK_NOTE : model.description}</p>}
-            {hasEffort && (
-              <div className="mt-2.5">
-                <EffortSlider model={model} effort={effort} onChange={(next) => config.setOptions(next)} />
-              </div>
-            )}
-            {!auto && !noUltra && <div className="mt-2"><UltraModeSwitch checked={ultra} onChange={(on) => config.setOptions({ ultra: on })} /></div>}
-          </div>
-        )}
-      </Popover>
-    </>
-  )
+  return <ListPicker noUltra={noUltra} />
 }

@@ -277,7 +277,6 @@ export interface Settings {
   /** The Push button pushes at once instead of asking the agent. */
   instantPush: boolean
   /** 'default' lists models with an options menu beside it; 'slider' is the effort slider. */
-  modelPickerStyle: 'default' | 'slider'
   /** Shows the Ultra Mode switch in the composer. Off also disables Ultra on saved chats. */
   ultraMode: boolean
   /** ID from CommitMessageModel in models.ts. */
