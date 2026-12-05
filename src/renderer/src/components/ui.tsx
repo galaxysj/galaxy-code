@@ -257,6 +257,7 @@ export function Popover({ open, onClose, anchor, placement = 'bottom-start', off
     const onDown = (event: MouseEvent): void => {
       const target = event.target as Node
       if (ref.current?.contains(target) || anchor.current?.contains(target)) return
+      if (target instanceof Element && target.closest('[data-popover]')) return
       onClose()
     }
     const onKey = (event: KeyboardEvent): void => {

@@ -189,16 +189,6 @@ function GeneralSection(): ReactNode {
       </Section>
       <Section title="Composer">
         <Card>
-          <RowItem label="Model picker style" hint="List of models, or one model with an effort slider.">
-            <Segmented<'default' | 'slider'>
-              value={settings.modelPickerStyle ?? 'default'}
-              onChange={(modelPickerStyle) => void update({ modelPickerStyle })}
-              options={[
-                { value: 'default', label: 'Default' },
-                { value: 'slider', label: 'Slider' }
-              ]}
-            />
-          </RowItem>
           <RowItem label="Ultra Mode" hint="Show the Ultra Mode switch when Auto is off, across subscriptions and ACP agents.">
             <Switch checked={settings.ultraMode !== false} onChange={(ultraMode) => void update({ ultraMode })} label="Ultra Mode" />
           </RowItem>
