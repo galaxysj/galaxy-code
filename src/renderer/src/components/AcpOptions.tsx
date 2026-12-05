@@ -61,7 +61,7 @@ function OptionPicker({ option, value, onPick }: { option: AcpConfigOption; valu
         title={option.description ?? option.name}
         onClick={() => setOpen(!open)}
         className={cn(
-          'flex h-7 min-w-0 max-w-[180px] items-center gap-1.5 rounded-lg px-2 text-[12.5px] text-muted transition-colors hover:bg-hover hover:text-fg',
+          'flex h-6 min-w-0 max-w-[180px] items-center gap-1.5 rounded-lg px-2 text-[12.5px] text-muted transition-colors hover:bg-hover hover:text-fg',
           open && 'bg-hover text-fg'
         )}
       >
@@ -117,9 +117,11 @@ function OptionPicker({ option, value, onPick }: { option: AcpConfigOption; valu
   )
 }
 
-/** Sits beside the + button in ACP chats: one picker per session option the agent reports, apart from the model and effort, which the model picker shows. */
-export function AcpOptions(): ReactNode {
+/** Sits beside the + button in ACP chats: one picker per session option the agent reports, apart from the model and effort, which the model picker shows. Only a sign-in shows unless Settings turns options on, and options never show in the one-line box (`inline`). */
+export function AcpOptions({ inline = false }: { inline?: boolean }): ReactNode {
   const { model, acp } = useRunConfig()
+  const enabled = useStore((s) => s.settings.showAcpOptions === true)
+  const shown = enabled && !inline
   const load = useStore((s) => s.loadAcpOptions)
   const setOption = useStore((s) => s.setAcpOption)
   const chatId = useChatId()
@@ -143,8 +145,9 @@ export function AcpOptions(): ReactNode {
   if (acp.options.length > 0 && options.length === 0) return null
   if (options.length === 0) {
     if (acp.loading) {
+      if (!shown) return null
       return (
-        <span className="flex h-7 items-center gap-1.5 px-2 text-[12.5px] text-subtle">
+        <span className="flex h-6 items-center gap-1.5 px-2 text-[12.5px] text-subtle">
           <Spinner size={12} /> Loading {model?.name ?? 'agent'} options
         </span>
       )
@@ -161,13 +164,13 @@ export function AcpOptions(): ReactNode {
         }
       }
       return (
-        <span className="flex h-7 min-w-0 items-center gap-0.5">
+        <span className="flex h-6 min-w-0 items-center gap-0.5">
           <button
             type="button"
             disabled={signingIn}
             title={`Sign in to ${model?.name ?? 'the agent'} to use it`}
             onClick={() => void signIn()}
-            className="flex h-7 min-w-0 items-center gap-1.5 rounded-lg px-2 text-[12.5px] text-muted transition-colors hover:bg-hover hover:text-fg"
+            className="flex h-6 min-w-0 items-center gap-1.5 rounded-lg px-2 text-[12.5px] text-muted transition-colors hover:bg-hover hover:text-fg"
           >
             {signingIn ? <Spinner size={12} /> : <LogIn size={13} className="shrink-0 text-subtle" />}
             <span className="truncate">Sign in to {model?.name ?? 'agent'}</span>
@@ -177,25 +180,27 @@ export function AcpOptions(): ReactNode {
             title="Check again after signing in"
             aria-label="Check again"
             onClick={() => void load(acp.agentId, true, chatId)}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-subtle transition-colors hover:bg-hover hover:text-fg"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-subtle transition-colors hover:bg-hover hover:text-fg"
           >
             <RefreshCw size={12} />
           </button>
         </span>
       )
     }
+    if (!shown) return null
     return (
       <button
         type="button"
         title={acp.error ? `${acp.error}. Click to try again.` : 'Ask the agent for its options again'}
         onClick={() => void load(acp.agentId, true, chatId)}
-        className="flex h-7 min-w-0 items-center gap-1.5 rounded-lg px-2 text-[12.5px] text-muted transition-colors hover:bg-hover hover:text-fg"
+        className="flex h-6 min-w-0 items-center gap-1.5 rounded-lg px-2 text-[12.5px] text-muted transition-colors hover:bg-hover hover:text-fg"
       >
         {acp.error ? <CircleAlert size={13} className="shrink-0 text-warn" /> : <RefreshCw size={12} className="shrink-0 text-subtle" />}
         <span className="truncate">{acp.error ? 'Options unavailable' : `${model?.name ?? 'Agent'} default`}</span>
       </button>
     )
   }
+  if (!shown) return null
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-0.5">
       {options.map((option) => (

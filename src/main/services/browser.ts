@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { dialog, nativeImage, session, WebContentsView, type BrowserWindow, type WebContents } from 'electron'
 import type { Rect } from '@shared/api'
-import type { LoginFieldType, PagePrompt, PagePromptInput, PagePromptAnswer, PagePromptBlock, ToolMeta, BrowserDataKind, BrowserPick, BrowserSearchEngine, BrowserState } from '@shared/types'
+import type { LoginFieldType, PagePrompt, PagePromptInput, PagePromptAnswer, PagePromptBlock, ToolMeta, BrowserDataKind, BrowserPick, BrowserPin, BrowserSearchEngine, BrowserState } from '@shared/types'
 import { store } from '../store'
 import { errorMessage, newId, sleep, truncateEnd } from '../util'
 import { formatPageSnapshot, keyEvent, locateScript, SNAPSHOT_SCRIPT, type PageSnapshot } from './browserPage'
@@ -126,15 +126,20 @@ const HOME_URL = 'about:blank'
 const SCREENSHOT_WIDTH = 1400
 
 // Comment mode, run inside the page: hover marks an element, a click picks it, a drag picks a rectangle.
+// Holding Space hands the page back for scrolling and clicking; Up and Down widen the mark to a parent or narrow it back.
 const PICK_SCRIPT = `new Promise((resolve) => {
   window.__galaxyPickCancel?.();
   const cover = document.createElement('div');
   const mark = document.createElement('div');
   cover.style.cssText = 'position:fixed;inset:0;z-index:2147483647;cursor:crosshair;background:transparent';
-  mark.style.cssText = 'position:fixed;display:none;pointer-events:none;border:2px solid #258bff;background:rgba(37,139,255,.16);border-radius:3px;box-sizing:border-box';
+  mark.style.cssText = 'position:fixed;display:none;pointer-events:none;border:2px solid #4a8fe3;background:rgba(74,143,227,.14);border-radius:3px;box-sizing:border-box';
   cover.append(mark);
+  // Numbered pins on the spots already noted, so collecting several notes shows where each one is.
+  // While Space is held the page is in use: the marks hide, and the app's bar says so.
+  const setPassing = (on) => { passing = on; start = null; dragged = false; cover.style.pointerEvents = on ? 'none' : ''; mark.style.display = 'none'; console.log('__galaxy_space:' + (on ? 1 : 0)); window.__galaxyPinsHidden = on; window.__galaxyPinsMove?.(); };
   document.documentElement.append(cover);
-  let start = null, dragged = false;
+  let start = null, dragged = false, hovered = null, chain = [], passing = false;
+  const current = () => chain[chain.length - 1] || hovered;
   const at = (x, y) => { cover.style.pointerEvents = 'none'; const el = document.elementFromPoint(x, y); cover.style.pointerEvents = ''; return el; };
   const show = (r) => Object.assign(mark.style, { display: 'block', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
   const spanOf = (a, b) => ({ left: Math.min(a.x, b.x), top: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) });
@@ -154,13 +159,30 @@ const PICK_SCRIPT = `new Promise((resolve) => {
   const describe = (el) => el ? { selector: selectorOf(el), tag: el.tagName.toLowerCase(), text: (el.innerText || el.getAttribute('alt') || el.getAttribute('aria-label') || '').trim().slice(0, 240), html: el.outerHTML.slice(0, 400) } : null;
   const finish = (result) => {
     window.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('keyup', onKeyUp, true);
+    window.removeEventListener('wheel', block, { capture: true });
+    window.removeEventListener('touchmove', block, { capture: true });
+    window.__galaxyPinsHidden = false; window.__galaxyPinsMove?.();
+    if (passing) console.log('__galaxy_space:0');
     cover.remove();
     delete window.__galaxyPickCancel;
     resolve(result);
   };
-  const onKey = (event) => { if (event.key === 'Escape') { event.preventDefault(); finish(null); } };
-  const done = (kind, box, el) => finish({ kind, rect: { x: box.left, y: box.top, width: box.width, height: box.height }, viewport: { width: innerWidth, height: innerHeight }, url: location.href, title: document.title, element: describe(el) });
+  // Outside Space the page takes no input at all: no wheel or touch scrolling, no scroll keys.
+  const block = (event) => { if (!passing) { event.preventDefault(); event.stopPropagation(); } };
+  const SCROLL_KEYS = ['PageUp', 'PageDown', 'Home', 'End', 'ArrowLeft', 'ArrowRight', 'Tab', 'Enter'];
+  const onKey = (event) => {
+    if (event.key === 'Escape') { event.preventDefault(); finish(null); return; }
+    if (!passing && SCROLL_KEYS.includes(event.key)) { event.preventDefault(); event.stopPropagation(); return; }
+    if (event.key === ' ') { event.preventDefault(); if (!passing) setPassing(true); return; }
+    const el = current();
+    if (event.key === 'ArrowUp' && el && el.parentElement && el.parentElement !== document.documentElement) { event.preventDefault(); chain.push(el.parentElement); show(current().getBoundingClientRect()); }
+    if (event.key === 'ArrowDown' && chain.length) { event.preventDefault(); chain.pop(); const next = current(); if (next) show(next.getBoundingClientRect()); }
+  };
+  const onKeyUp = (event) => { if (event.key === ' ' && passing) { event.preventDefault(); setPassing(false); } };
+  const done = (kind, box, el) => finish({ kind, scroll: { x: scrollX, y: scrollY }, rect: { x: box.left, y: box.top, width: box.width, height: box.height }, viewport: { width: innerWidth, height: innerHeight }, url: location.href, title: document.title, element: describe(el) });
   cover.addEventListener('mousemove', (event) => {
+    if (passing) return;
     if (start) {
       const box = spanOf(start, { x: event.clientX, y: event.clientY });
       if (box.width > 4 || box.height > 4) dragged = true;
@@ -168,25 +190,76 @@ const PICK_SCRIPT = `new Promise((resolve) => {
       return;
     }
     const el = at(event.clientX, event.clientY);
-    if (el) show(el.getBoundingClientRect());
+    if (el !== hovered) { hovered = el; chain = []; }
+    if (el) show(current().getBoundingClientRect());
   });
-  cover.addEventListener('mousedown', (event) => { event.preventDefault(); start = { x: event.clientX, y: event.clientY }; dragged = false; });
+  cover.addEventListener('mousedown', (event) => { event.preventDefault(); if (passing) return; start = { x: event.clientX, y: event.clientY }; dragged = false; });
   cover.addEventListener('mouseup', (event) => {
     event.preventDefault();
-    if (!start) return;
+    if (passing || !start) return;
     const end = { x: event.clientX, y: event.clientY };
     if (dragged) {
       const box = spanOf(start, end);
       done('region', box, at(box.left + box.width / 2, box.top + box.height / 2));
     } else {
-      const el = at(end.x, end.y);
+      const el = chain.length ? current() : at(end.x, end.y);
       if (el) done('element', el.getBoundingClientRect(), el);
       else finish(null);
     }
   });
   window.addEventListener('keydown', onKey, true);
+  window.addEventListener('keyup', onKeyUp, true);
+  window.addEventListener('wheel', block, { capture: true, passive: false });
+  window.addEventListener('touchmove', block, { capture: true, passive: false });
   window.__galaxyPickCancel = () => finish(null);
 })`
+// Numbered pins on the elements that have a note waiting. Each follows its element as the page scrolls or resizes,
+// or keeps its place on the page when the element cannot be found. Comment mode hides them while Space is held.
+const pinScript = (pins: BrowserPin[]): string => `((pins) => {
+  document.getElementById('__galaxy_pins')?.remove();
+  if (window.__galaxyPinsMove) { removeEventListener('scroll', window.__galaxyPinsMove, true); removeEventListener('resize', window.__galaxyPinsMove); delete window.__galaxyPinsMove; }
+  if (!pins.length) return;
+  const layer = document.createElement('div');
+  layer.id = '__galaxy_pins';
+  layer.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483646';
+  const dots = pins.map((pin, index) => {
+    const dot = document.createElement('div');
+    dot.textContent = String(index + 1);
+    dot.style.cssText = 'position:fixed;width:22px;height:22px;border-radius:11px 11px 11px 3px;background:#4a8fe3;color:#fff;font:600 12px/22px system-ui,sans-serif;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.22)';
+    // Off screen, the pin becomes a pill at the top or bottom edge saying which way it is.
+    const edge = document.createElement('div');
+    edge.style.cssText = 'position:fixed;display:none;height:22px;padding:0 9px;border-radius:11px;background:#dce9fb;color:#3577cf;font:600 12px/22px system-ui,sans-serif;white-space:nowrap;box-shadow:0 1px 3px rgba(0,0,0,.12)';
+    layer.append(dot, edge);
+    return { dot, edge, index };
+  });
+  const find = (selector) => { try { return selector ? document.querySelector(selector) : null; } catch { return null; } };
+  const move = () => {
+    layer.style.display = window.__galaxyPinsHidden ? 'none' : '';
+    pins.forEach((pin, index) => {
+      const el = find(pin.selector);
+      const box = el ? el.getBoundingClientRect() : { right: pin.x + pin.width + pin.scrollX - scrollX, top: pin.y + pin.scrollY - scrollY };
+      const { dot, edge } = dots[index];
+      // Always at the element's top right corner, however wide it is.
+      const left = Math.max(2, Math.min(innerWidth - 24, box.right - 11));
+      const top = box.top - 11;
+      const above = top < -11, below = top > innerHeight - 11;
+      dot.style.display = above || below ? 'none' : 'block';
+      dot.style.left = left + 'px';
+      dot.style.top = Math.max(2, top) + 'px';
+      edge.style.display = above || below ? 'block' : 'none';
+      edge.textContent = (above ? '\u2191 ' : '\u2193 ') + (index + 1);
+      edge.style.left = Math.max(4, Math.min(innerWidth - 48, left - 10)) + 'px';
+      edge.style.top = above ? '6px' : '';
+      edge.style.bottom = below ? '6px' : '';
+    });
+  };
+  window.__galaxyPinsMove = move;
+  addEventListener('scroll', move, true);
+  addEventListener('resize', move);
+  (document.body || document.documentElement).append(layer);
+  move();
+})(${JSON.stringify(pins)})`
+
 const PARTITION = 'persist:galaxy-browser'
 
 export const SEARCH_URLS: Record<BrowserSearchEngine, string> = {
@@ -223,6 +296,8 @@ class BrowserService {
   private bounds: Rect | null = null
   private viewport = { x: 0, y: 0, width: 1280, height: 800 }
   private agentActive = false
+  /** Space is held in comment mode: the page is being used, not marked. */
+  private usingPage = false
   private cursorPosition: { x: number; y: number } | null = null
   private cursorWaitingAtCenter = false
   /** Called with the cursor on its target, just before a click, drag or scroll reaches the page. */
@@ -278,6 +353,7 @@ class BrowserService {
 
     const wc = view.webContents
     wc.on('did-finish-load', () => {
+      if (this.pins.length) void wc.executeJavaScript(pinScript(this.pins), true).catch(() => {})
       if (this.cursorWaitingAtCenter) void this.updateCursor({ action: 'center' })
       else if (this.agentActive && this.cursorPosition) void this.updateCursor({ action: 'show', ...this.cursorPosition })
     })
@@ -323,6 +399,13 @@ class BrowserService {
     }
     wc.on('console-message', (details) => {
       const event = details as unknown as { level?: string; message?: string }
+      // Comment mode reports Space through the console, so the app's bar can say the page is in use.
+      const space = /^__galaxy_space:([01])$/.exec(event.message ?? '')
+      if (space) {
+        this.usingPage = space[1] === '1'
+        this.emit()
+        return
+      }
       this.consoleLog.push(`[${event.level ?? 'log'}] ${event.message ?? ''}`)
       if (this.consoleLog.length > 200) this.consoleLog.splice(0, this.consoleLog.length - 200)
     })
@@ -393,9 +476,20 @@ class BrowserService {
   }
 
   /** Comment mode. Resolves when the user clicks an element or drags a rectangle; null on Escape, a cancel or a navigation. */
+  /** The pins shown on this tab's page, kept to draw them again after a reload. */
+  private pins: BrowserPin[] = []
+  setPins(pins: BrowserPin[]): void {
+    this.pins = pins
+    const wc = this.view?.webContents
+    if (wc && !wc.isLoading()) void wc.executeJavaScript(pinScript(pins), true).catch(() => {})
+  }
+
   async pick(): Promise<BrowserPick | null> {
     try {
-      return (await this.ensureView().webContents.executeJavaScript(PICK_SCRIPT, true)) as BrowserPick | null
+      const wc = this.ensureView().webContents
+      // The keys (Space, Esc, Up and Down) are read inside the page, so it needs the keyboard.
+      wc.focus()
+      return (await wc.executeJavaScript(PICK_SCRIPT, true)) as BrowserPick | null
     } catch {
       return null
     }
@@ -418,6 +512,7 @@ class BrowserService {
       canGoBack: wc?.navigationHistory.canGoBack() ?? false,
       canGoForward: wc?.navigationHistory.canGoForward() ?? false,
       agentActive: this.agentActive,
+      usingPage: this.usingPage,
       pageSize: this.pageSize
     }
   }
@@ -1238,6 +1333,9 @@ class BrowserTabs {
   }
   pick(id?: string, window?: BrowserWindow): Promise<BrowserPick | null> {
     return this.get(id, window).pick()
+  }
+  setPins(pins: BrowserPin[], id?: string, window?: BrowserWindow): void {
+    this.get(id, window).setPins(pins)
   }
   cancelPick(id?: string, window?: BrowserWindow): void {
     this.get(id, window).cancelPick()

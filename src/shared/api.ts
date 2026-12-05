@@ -12,6 +12,7 @@ import type {
   Bootstrap,
   BrowserDataKind,
   BrowserPick,
+  BrowserPin,
   BrowserState,
   Chat,
   ChatEvent,
@@ -112,8 +113,10 @@ export interface GalaxyApi {
     stop(chatId: string): Promise<void>
     update(
       chatId: string,
-      patch: Partial<Pick<Chat, 'modelKey' | 'effort' | 'ultra' | 'fast' | 'ultrafast' | 'permissionMode' | 'title' | 'acpConfig'>>
+      patch: Partial<Pick<Chat, 'modelKey' | 'effort' | 'ultra' | 'fast' | 'ultrafast' | 'permissionMode' | 'title' | 'acpConfig' | 'pinned' | 'archived' | 'unread' | 'projectId'>>
     ): Promise<Chat>
+    /** A copy of the chat's timeline and context, in a new chat with the same settings. */
+    fork(chatId: string): Promise<Chat>
     remove(chatId: string): Promise<void>
     markRead(chatId: string): Promise<void>
     /** Sends what the user typed into a sign-in form to the page; null cancels. */
@@ -134,6 +137,8 @@ export interface GalaxyApi {
     revert(chatId: string, itemId: string, messageOnly?: boolean): Promise<string | null>
     /** Undoes the last revert. */
     redo(chatId: string): Promise<void>
+    /** The turns the last revert took out, kept for redo. */
+    undoneItems(chatId: string): Promise<Item[]>
     /** /compact: summarizes the chat's history now. Galaxy models and Codex only. */
     compact(chatId: string): Promise<void>
   }
@@ -210,6 +215,8 @@ export interface GalaxyApi {
     clearChromeData(): Promise<void>
     /** Comment mode: waits while the user clicks an element or drags a rectangle on the page. Null when cancelled. */
     pick(tabId?: string): Promise<BrowserPick | null>
+    /** Numbered pins on the elements with a note waiting; an empty list removes them. */
+    setPins(tabId: string | undefined, pins: BrowserPin[]): Promise<void>
     cancelPick(tabId?: string): Promise<void>
   }
 

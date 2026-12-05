@@ -69,6 +69,8 @@ const api: GalaxyApi = {
     unqueue: call('chats.unqueue'),
     revert: call('chats.revert'),
     redo: call('chats.redo'),
+    undoneItems: call('chats.undoneItems'),
+    fork: call('chats.fork'),
     compact: call('chats.compact')
   },
   files: {
@@ -125,7 +127,8 @@ const api: GalaxyApi = {
     focusChromeTab: call('browser.focusChromeTab'),
     clearChromeData: call('browser.clearChromeData'),
     pick: call('browser.pick'),
-    cancelPick: call('browser.cancelPick')
+    cancelPick: call('browser.cancelPick'),
+    setPins: call('browser.setPins')
   },
   computer: {
     permissions: call('computer.permissions'),

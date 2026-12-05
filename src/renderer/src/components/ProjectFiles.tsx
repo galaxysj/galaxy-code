@@ -1,9 +1,10 @@
-import { ChevronRight, ClipboardPaste, Copy, ExternalLink, FilePlus, FileText, FolderOpen, FolderPlus, PanelRight, Pencil, Search, RotateCw, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ClipboardPaste, Ellipsis, Copy, ExternalLink, FilePlus, FileText, Folder, FolderOpen, FolderPlus, PanelRight, Pencil, Search, RotateCw, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { ProjectFileEntry } from '@shared/types'
 import { basename, cn } from '../lib/utils'
 import type { OpenFile, PanelTab } from '../store'
+import { StartPage } from './StartPage'
 import { useStore } from '../store'
 import { fileIconUrl, folderIconUrl } from '../lib/fileIcons'
 import { cleanError } from './Settings'
@@ -41,9 +42,9 @@ function NameInput({ initial, depth, directory, onSubmit, onCancel }: { initial:
     if (save && name && name !== initial) onSubmit(name)
     else onCancel()
   }
-  return <div className="flex h-7 w-full min-w-0 items-center gap-1.5 pr-2" style={{ paddingLeft: 8 + depth * 14 }}>
-    <span className="w-3 shrink-0" />
-    {directory ? <FolderIcon /> : <FileIcon name={initial || 'file'} />}
+  // The same row as the tree's: same padding, gap and icon, so the name lines up with the entry it stands for.
+  return <div className="flex h-7 w-full min-w-0 items-center gap-2 pr-2 text-[13px]" style={{ paddingLeft: 8 + depth * 14 }}>
+    {directory ? <Folder size={15} className="shrink-0 text-muted" /> : <FileIcon name={initial || 'file'} />}
     <input
       ref={input}
       aria-label={directory ? 'Folder name' : 'File name'}
@@ -69,6 +70,12 @@ export function ProjectFilesPane({ tab, available, renderFile }: { tab: Extract<
   const [error, setError] = useState('')
   const [selected, setSelected] = useState<OpenFile | null>(null)
   const [treeOpen, setTreeOpen] = useState(true)
+  const [searchOpen, setSearchOpen] = useState(false)
+  /** Files viewed in this tab, for back and forward. */
+  const [history, setHistory] = useState<{ paths: string[]; index: number }>({ paths: [], index: -1 })
+  const [recent, setRecent] = useState<string[]>([])
+  const headerMenuAnchor = useRef<HTMLButtonElement>(null)
+  const [headerMenu, setHeaderMenu] = useState(false)
   const treeId = useId()
   const [revision, setRevision] = useState(0)
   const [creating, setCreating] = useState<{ parent: string; directory: boolean } | null>(null)
@@ -80,6 +87,22 @@ export function ProjectFilesPane({ tab, available, renderFile }: { tab: Extract<
   /** What Cmd+C copied, for Cmd+V. Only within this pane. */
   const [clipboard, setClipboard] = useState<string[]>([])
   const menuAnchor = useRef<HTMLDivElement>(null)
+  const navigating = useRef(false)
+  useEffect(() => {
+    const path = selected?.path
+    if (!path) return
+    setRecent((list) => [path, ...list.filter((entry) => entry !== path)].slice(0, 8))
+    if (navigating.current) { navigating.current = false; return }
+    setHistory((current) => current.paths[current.index] === path ? current : { paths: [...current.paths.slice(0, current.index + 1), path], index: current.index + 1 })
+  }, [selected?.path])
+  const go = (step: number): void => {
+    const index = history.index + step
+    const path = history.paths[index]
+    if (!path) return
+    navigating.current = true
+    setHistory({ ...history, index })
+    setSelected({ path, nonce: 0 })
+  }
   const notify = useStore((s) => s.notify)
   const load = useCallback(async (relativePath: string) => {
     setLoading((previous) => new Set(previous).add(relativePath))
@@ -235,8 +258,8 @@ export function ProjectFilesPane({ tab, available, renderFile }: { tab: Extract<
       </div>
     }
     return <div key={entry.path}>
-      <button type="button" onClick={(event) => pick(entry, event)} onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); if (!marked.has(entry.relativePath)) { setMarked(new Set([entry.relativePath])); markAnchor.current = entry.relativePath } setMenu({ entry, x: event.clientX, y: event.clientY }) }} onDoubleClick={() => { if (!entry.directory) useStore.getState().openFile(entry.path) }} title={entry.relativePath} className={cn('flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md pr-2 text-left text-[12px] transition-colors hover:bg-hover', marked.has(entry.relativePath) ? 'bg-active text-fg' : selected?.path === entry.path ? 'bg-hover text-fg' : 'text-muted')} style={{ paddingLeft: 8 + depth * 14 }}>
-        {entry.directory ? <><ChevronRight size={12} className={cn('shrink-0 text-subtle transition-transform', open && 'rotate-90')} /><FolderIcon open={open} /></> : <><span className="w-3 shrink-0" /><FileIcon name={entry.name} /></>}
+      <button type="button" onClick={(event) => pick(entry, event)} onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); if (!marked.has(entry.relativePath)) { setMarked(new Set([entry.relativePath])); markAnchor.current = entry.relativePath } setMenu({ entry, x: event.clientX, y: event.clientY }) }} onDoubleClick={() => { if (!entry.directory) useStore.getState().openFile(entry.path) }} title={entry.relativePath} className={cn('flex h-7 w-full min-w-0 items-center gap-2 rounded-lg pr-2 text-left text-[13px] transition-colors hover:bg-hover', marked.has(entry.relativePath) ? 'bg-active text-fg' : selected?.path === entry.path ? 'bg-hover text-fg' : 'text-fg/85')} style={{ paddingLeft: 8 + depth * 14 }}>
+        {entry.directory ? (open ? <FolderOpen size={15} className="shrink-0 text-muted" /> : <Folder size={15} className="shrink-0 text-muted" />) : <FileIcon name={entry.name} />}
         <span className="min-w-0 truncate">{filter.trim() ? entry.relativePath : entry.name}</span>
         {loading.has(entry.relativePath) && <Spinner size={11} />}
       </button>
@@ -245,22 +268,37 @@ export function ProjectFilesPane({ tab, available, renderFile }: { tab: Extract<
   })
   if (!available) return <div className="flex h-full items-center justify-center text-[12px] text-subtle">Choose a project to browse files.</div>
   return <div className="flex h-full min-w-0 flex-col">
-    <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-line px-3 text-[11.5px] text-muted">
-      <FolderOpen size={13} className="shrink-0" /><span className="truncate" title={tab.root}>{basename(tab.root)}</span>
-      {selected && <><ChevronRight size={11} className="shrink-0 text-subtle" /><span className="min-w-0 flex-1 truncate font-mono">{selected.path.slice(tab.root.length + 1)}</span></>}
-      <button type="button" aria-label={treeOpen ? 'Hide file tree' : 'Show file tree'} title={treeOpen ? 'Hide file tree' : 'Show file tree'} aria-expanded={treeOpen} aria-controls={treeId} onClick={() => setTreeOpen((open) => !open)} className={cn('ml-auto flex h-7 w-7 shrink-0 items-center justify-center rounded-md hover:bg-hover hover:text-fg', treeOpen && 'bg-hover text-fg')}><PanelRight size={14} /></button>
+    <div className="flex h-10 shrink-0 items-center gap-1 border-b border-line px-2 text-[12px] text-muted">
+      <IconButton label="Back" size="sm" disabled={history.index <= 0} onClick={() => go(-1)}><ArrowLeft size={14} /></IconButton>
+      <IconButton label="Forward" size="sm" disabled={history.index >= history.paths.length - 1} onClick={() => go(1)}><ArrowRight size={14} /></IconButton>
+      {selected ? <span className="ml-1 min-w-0 flex-1 truncate" title={selected.path}>{selected.path.slice(tab.root.length + 1)}</span> : <span className="flex-1" />}
+      <IconButton ref={headerMenuAnchor} label="More" size="sm" active={headerMenu} onClick={() => setHeaderMenu((open) => !open)}><Ellipsis size={14} /></IconButton>
+      <Popover open={headerMenu} onClose={() => setHeaderMenu(false)} anchor={headerMenuAnchor} placement="bottom-end" className="w-52 p-1">
+        <MenuItem icon={<FilePlus size={14} />} label="New File…" onClick={() => { setHeaderMenu(false); setTreeOpen(true); startCreate(selectedFolder(), false) }} />
+        <MenuItem icon={<FolderPlus size={14} />} label="New Folder…" onClick={() => { setHeaderMenu(false); setTreeOpen(true); startCreate(selectedFolder(), true) }} />
+        <MenuSeparator />
+        <MenuItem icon={<RotateCw size={14} />} label="Refresh" onClick={() => { setHeaderMenu(false); setRevision((value) => value + 1) }} />
+        {selected && <MenuItem icon={<Copy size={14} />} label="Copy Path" onClick={() => { setHeaderMenu(false); copy(selected.path) }} />}
+        <MenuItem icon={<FolderOpen size={14} />} label={REVEAL_LABEL} onClick={() => { setHeaderMenu(false); void window.galaxy.files.reveal(selected?.path ?? tab.root) }} />
+      </Popover>
+      <IconButton label="Search files" size="sm" active={searchOpen} onClick={() => { setTreeOpen(true); setSearchOpen((open) => { if (open) setFilter(''); return !open }) }}><Search size={14} /></IconButton>
+      <IconButton label={treeOpen ? 'Hide file tree' : 'Show file tree'} size="sm" active={treeOpen} onClick={() => setTreeOpen((open) => !open)}><PanelRight size={14} /></IconButton>
     </div>
     <div className="flex min-h-0 flex-1">
       <div className="min-w-0 flex-1">
-        {selected ? renderFile(selected) : <div className="flex h-full flex-col items-center justify-center gap-2 px-5 text-center">
-          <FileText size={24} className="text-subtle" />
-          <span className="text-[13px] font-medium text-muted">Open a file</span>
-          <span className="max-w-[240px] text-[12px] leading-relaxed text-subtle">Select a file from the file tree to view or edit it here.</span>
-          {!treeOpen && <button type="button" onClick={() => setTreeOpen(true)} className="mt-1 rounded-md px-2 py-1 text-[12px] text-muted hover:bg-hover hover:text-fg">Show file tree</button>}
-        </div>}
+        {selected ? renderFile(selected) : <StartPage
+          placeholder="Search files, folders…"
+          query={filter}
+          onQuery={(value) => { setFilter(value); setTreeOpen(true) }}
+          actions={[{ icon: <FilePlus size={14} />, label: 'New file', onClick: () => { setTreeOpen(true); startCreate(selectedFolder(), false) } }]}
+          listTitle="Recent"
+          items={recent.map((path) => ({ key: path, icon: <FileIcon name={basename(path)} />, label: basename(path), hint: path.slice(tab.root.length + 1, -basename(path).length - 1), title: path, onClick: () => setSelected({ path, nonce: 0 }) }))}
+          empty="No recent files"
+        />}
       </div>
-      <div id={treeId} hidden={!treeOpen} className={cn('min-h-0 w-[40%] min-w-[150px] max-w-[220px] shrink-0 flex-col border-l border-line', treeOpen ? 'flex' : 'hidden')}>
-        <div className="flex shrink-0 items-center gap-1 p-2"><div className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-line px-2"><Search size={12} className="shrink-0 text-subtle" /><input aria-label="Filter project files" placeholder="Filter files…" value={filter} onChange={(event) => setFilter(event.target.value)} className="min-w-0 flex-1 bg-transparent text-[11.5px] placeholder:text-subtle" /></div><IconButton label="New file" size="sm" onClick={() => startCreate(selectedFolder(), false)}><FilePlus size={12.5} /></IconButton><IconButton label="Refresh files" size="sm" onClick={() => setRevision((value) => value + 1)}><RotateCw size={12} /></IconButton></div>
+      <div id={treeId} hidden={!treeOpen} className={cn('min-h-0 w-[40%] min-w-[160px] max-w-[240px] shrink-0 flex-col border-l border-line', treeOpen ? 'flex' : 'hidden')}>
+        {(searchOpen || (selected && filter)) && <div className="flex shrink-0 items-center p-2 pb-0"><div className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-line px-2"><Search size={12} className="shrink-0 text-subtle" /><input autoFocus aria-label="Filter project files" placeholder="Filter files…" value={filter} onChange={(event) => setFilter(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape') { setFilter(''); setSearchOpen(false) } }} className="min-w-0 flex-1 bg-transparent text-[11.5px] placeholder:text-subtle" /></div></div>}
+        <div className="group/root flex h-8 shrink-0 items-center gap-1 pl-3 pr-1.5 pt-1 text-[12px] text-subtle"><span className="min-w-0 flex-1 truncate" title={tab.root}>{basename(tab.root)}</span><span className="flex opacity-0 transition-opacity group-hover/root:opacity-100"><IconButton label="New file" size="sm" onClick={() => startCreate(selectedFolder(), false)}><FilePlus size={12.5} /></IconButton><IconButton label="Refresh files" size="sm" onClick={() => setRevision((value) => value + 1)}><RotateCw size={12} /></IconButton></span></div>
         <div tabIndex={-1} onKeyDown={onTreeKey} className="min-h-0 flex-1 overflow-y-auto px-1 pb-3 outline-none" onContextMenu={(event) => { event.preventDefault(); setMenu({ entry: null, x: event.clientX, y: event.clientY }) }}>{error && <div className="p-2 text-[11.5px] text-danger">{error}</div>}{loading.has('') || searching ? <div className="p-2"><Spinner size={13} className="text-subtle" /></div> : <>{createRow('', 0)}{rows(filter.trim() ? results : folders[''] ?? [])}</>}{filter.trim() && !searching && !results.length && <div className="p-2 text-[11.5px] text-subtle">No matching files.</div>}</div>
       </div>
     </div>

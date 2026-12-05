@@ -8,6 +8,7 @@ import { listShells, runningShellCount, stopShells } from './tools/shell'
 import { IPC_CHAT_EVENT, IPC_INVOKE, IPC_UI_EVENT, type Rect } from '@shared/api'
 import { resolveImageModels, resolveModels, type ProviderId } from '@shared/catalog'
 import type {
+  BrowserPin,
   PagePromptInput, PagePromptAnswer,
   AccountId,
   Attachment,
@@ -334,6 +335,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null, getWindows: (
     'chats.stop': (chatId: string) => manager.stop(chatId),
     'chats.update': (chatId: string, patch: Record<string, unknown>) => manager.update(chatId, patch),
     'chats.remove': (chatId: string) => manager.remove(chatId),
+    'chats.fork': (chatId: string) => manager.fork(chatId),
     'chats.markRead': (chatId: string) => manager.markRead(chatId),
     'chats.approve': (chatId: string, approvalId: string, decision: 'allow' | 'allow-session' | 'deny', note?: string) =>
       manager.approve(chatId, approvalId, decision, note),
@@ -347,6 +349,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null, getWindows: (
     'chats.unqueue': (chatId: string, messageId: string) => manager.unqueue(chatId, messageId),
     'chats.revert': (chatId: string, itemId: string, messageOnly?: boolean) => manager.revert(chatId, itemId, messageOnly === true),
     'chats.redo': (chatId: string) => manager.redo(chatId),
+    'chats.undoneItems': (chatId: string) => manager.undoneItems(chatId),
     'chats.compact': (chatId: string) => manager.compact(chatId),
 
     'files.pickAttachments': async () => {
@@ -434,6 +437,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null, getWindows: (
     'browser.state': (id?: string) => browser.state(id, requestWindow() ?? undefined),
     'browser.frame': (id?: string) => browser.frame(id, requestWindow() ?? undefined),
     'browser.pick': (id?: string) => browser.pick(id, requestWindow() ?? undefined),
+    'browser.setPins': (id: string | undefined, pins: BrowserPin[]) => browser.setPins(pins, id, requestWindow() ?? undefined),
     'browser.cancelPick': (id?: string) => browser.cancelPick(id, requestWindow() ?? undefined),
     'browser.clearData': (kind: BrowserDataKind) => browser.clearData(kind),
     'browser.openChrome': () => chromeBrowser.open(),

@@ -1,8 +1,9 @@
-import { MessagesSquare } from 'lucide-react'
+import { Laptop } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { Item } from '@shared/types'
 import { ChatScope, useStore, type PanelTab } from '../store'
 import { Composer } from './Composer'
+import { SubscriptionPicker } from './SubscriptionPicker'
 import { Timeline } from './timeline/Timeline'
 import { Button, Modal } from './ui'
 
@@ -14,21 +15,24 @@ type SideTab = Extract<PanelTab, { type: 'side' }>
 export function SideChatPane({ tab }: { tab: SideTab }): ReactNode {
   const chat = useStore((s) => s.chats[tab.chatId])
   const items = useStore((s) => s.items[tab.chatId]) ?? EMPTY
+  const mainTitle = useStore((s) => (s.activeChatId ? s.chats[s.activeChatId]?.title : undefined))
   if (!chat) return null
+  const footer = <>
+    <SubscriptionPicker plain={items.length > 0} />
+    <span className="flex min-w-0 items-center gap-1 px-1 text-[12px] text-subtle"><span className="shrink-0">Side chat</span>{mainTitle && <><span>·</span><span className="truncate">{mainTitle}</span></>}</span>
+    <span className="flex shrink-0 items-center gap-1 px-1 text-[12px] text-subtle"><Laptop size={12} />This Mac</span>
+  </>
   return (
     <ChatScope.Provider value={chat.id}>
       <div className="flex h-full flex-col">
         {items.length === 0 && !chat.reverted ? (
-          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-8 text-center">
-            <MessagesSquare size={22} className="text-subtle" />
-            <div className="text-[14px] font-medium text-fg">Side chat</div>
-            <div className="max-w-[300px] text-[12px] leading-relaxed text-subtle">Ask a quick question or hand off a small task without interrupting the main chat. It is deleted when you close this tab.</div>
-          </div>
+          // Empty until the first message; the box at the bottom is all a new side chat needs.
+          <div className="min-h-0 flex-1" />
         ) : (
           <Timeline chat={chat} items={items} root={tab.root} />
         )}
         <div className="shrink-0">
-          <Composer />
+          <Composer footer={footer} />
         </div>
       </div>
     </ChatScope.Provider>

@@ -129,6 +129,36 @@ class ChatManager {
   }
 
   /**
+   * A copy of a chat: its timeline and, where the engine allows, its context, in a new chat with the same settings.
+   * The copy starts without a worktree or any agent session of its own.
+   */
+  fork(chatId: string): Chat {
+    const source = this.session(chatId)
+    if (source.running) throw new Error('Wait for the chat to finish before forking it.')
+    source.flushDeltas()
+    const chat = this.create({
+      projectId: source.chat.projectId,
+      modelKey: source.chat.modelKey,
+      effort: source.chat.effort,
+      ultra: source.chat.ultra,
+      fast: source.chat.fast,
+      ultrafast: source.chat.ultrafast,
+      context: source.chat.context,
+      permissionMode: source.chat.permissionMode,
+      workspace: 'local',
+      acpConfig: source.chat.acpConfig
+    })
+    const session = this.session(chat.id)
+    session.replaceItems(structuredClone(source.doc.items))
+    const engine = source.doc.engine
+    if (engine.history?.length) session.doc.engine.history = structuredClone(engine.history)
+    if (engine.sessionAllow) session.doc.engine.sessionAllow = [...engine.sessionAllow]
+    session.patchChat({ title: source.chat.title, usage: { ...source.chat.usage } })
+    store.flushDocs()
+    return session.chat
+  }
+
+  /**
    * Gives a side chat its main chat's context and nothing else: the timeline starts empty, and the
    * agent continues from a copy of its session where the engine allows.
    */
@@ -152,11 +182,26 @@ class ChatManager {
     return session.doc.items
   }
 
+  /** The turns the last revert took out, kept for redo; the timeline shows them dimmed until something new is sent. */
+  undoneItems(chatId: string): Item[] {
+    return this.session(chatId).doc.engine.undone?.items ?? []
+  }
+
   update(chatId: string, patch: Partial<Chat>): Chat {
     const session = this.session(chatId)
     const allowed: Partial<Chat> = {}
     if (patch.title !== undefined) allowed.title = patch.title.trim().slice(0, 120) || session.chat.title
     if (patch.permissionMode !== undefined) allowed.permissionMode = patch.permissionMode
+    if (patch.unread !== undefined) allowed.unread = patch.unread
+    if (patch.pinned !== undefined) allowed.pinned = patch.pinned
+    if (patch.archived !== undefined) allowed.archived = patch.archived
+    if (patch.projectId !== undefined && patch.projectId !== session.chat.projectId) {
+      if (session.running) throw new Error('Wait for the chat to finish before moving it.')
+      if (session.chat.worktree) throw new Error('A chat with a worktree cannot be moved to another project.')
+      if (patch.projectId && !store.project(patch.projectId)) throw new Error('That project no longer exists.')
+      allowed.projectId = patch.projectId
+      allowed.workspace = patch.projectId ? session.chat.workspace : 'local'
+    }
     if (patch.modelKey !== undefined) {
       const from = session.chat.modelKey.split(':', 1)[0]
       const to = patch.modelKey.split(':', 1)[0]

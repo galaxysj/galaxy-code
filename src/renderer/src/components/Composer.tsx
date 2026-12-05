@@ -16,6 +16,10 @@ import {
   GitCommitHorizontal,
   Globe,
   Laptop,
+  FilePenLine,
+  Hand,
+  LockOpen,
+  ShieldCheck,
   Monitor,
   Paperclip,
   Plug,
@@ -50,14 +54,15 @@ import { PagePromptForm } from './PagePromptForm'
 import { SubscriptionPicker } from './SubscriptionPicker'
 import { AppContextCard } from './AppContextCard'
 import { buildComments, COMMENTS_MARKER, type ComposerComment } from '../lib/comments'
-import { Button, MenuItem, MenuSeparator, Popover, Segmented, SkillIcon, Spinner, TextInput } from './ui'
+import { Button, MenuItem, MenuSeparator, Popover, SkillIcon, Spinner, TextInput } from './ui'
 import { openLink } from '../lib/openLink'
 
-const PERMISSION_MODES: { value: PermissionMode; label: string; description: string }[] = [
-  { value: 'auto', label: 'Auto', description: 'A safety model approves routine work and asks you about risky actions.' },
-  { value: 'ask', label: 'Ask for Approval', description: 'Commands, edits and browser actions wait for you.' },
-  { value: 'accept-edits', label: 'Accept Edits', description: 'File changes inside the working directory run automatically. Other actions ask for approval.' },
-  { value: 'full', label: 'Full Access', description: 'Everything runs without asking. Use with care.' }
+/** Each mode has its own icon, shown on the button and beside it in the menu. */
+const PERMISSION_MODES: { value: PermissionMode; label: string; description: string; icon: typeof Hand }[] = [
+  { value: 'auto', label: 'Auto', icon: ShieldCheck, description: 'A safety model approves routine work and asks you about risky actions.' },
+  { value: 'ask', label: 'Ask for Approval', icon: Hand, description: 'Commands, edits and browser actions wait for you.' },
+  { value: 'accept-edits', label: 'Accept Edits', icon: FilePenLine, description: 'File changes inside the working directory run automatically. Other actions ask for approval.' },
+  { value: 'full', label: 'Full Access', icon: LockOpen, description: 'Everything runs without asking. Use with care.' }
 ]
 
 function PermissionPicker(): ReactNode {
@@ -74,15 +79,17 @@ function PermissionPicker(): ReactNode {
         type="button"
         onClick={() => setOpen(!open)}
         aria-expanded={open}
+        title={`Permissions: ${current.label}`}
+        aria-label={`Permissions: ${current.label}`}
         className={cn(
-          'flex h-7 items-center rounded-lg px-1 text-[12.5px] transition-colors hover:bg-hover',
-          permissionMode === 'full' ? 'text-warn' : 'text-muted hover:text-fg',
+          'flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-hover',
+          permissionMode === 'full' ? 'text-warn' : 'text-subtle hover:text-fg',
           open && 'bg-hover'
         )}
       >
-        <span className="truncate">{current.label}</span>
+        <current.icon size={12} />
       </button>
-      <Popover open={open} onClose={() => setOpen(false)} anchor={anchor} placement="top-start" className="w-[300px] p-1">
+      <Popover open={open} onClose={() => setOpen(false)} anchor={anchor} placement="top-end" className="w-[300px] p-1">
         {PERMISSION_MODES.map((mode) => {
           return (
             <button
@@ -94,6 +101,7 @@ function PermissionPicker(): ReactNode {
               }}
               className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-hover"
             >
+              <mode.icon size={14} className="mt-[1px] shrink-0 text-muted" />
               <span className="min-w-0 flex-1">
                 <span className="block text-[12.5px] text-fg">{mode.label}</span>
                 <span className="block text-[11.5px] leading-snug text-muted">
@@ -211,13 +219,13 @@ function ProjectChip({ chat }: { chat: Chat | null }): ReactNode {
         onClick={() => setOpen(!open)}
         title={project?.path}
         className={cn(
-          'flex h-6 max-w-[240px] items-center gap-1.5 rounded-md px-1.5 text-[12px] text-muted transition-colors',
+          'flex h-6 max-w-[240px] items-center gap-1 rounded-md px-1.5 text-[12.5px] text-muted transition-colors',
           !locked && 'hover:bg-hover hover:text-fg',
           open && 'bg-hover text-fg'
         )}
       >
-        <Icon size={12.5} className="shrink-0" />
-        <span className="truncate">{project?.name ?? 'No Project'}</span>
+        {locked && <Icon size={12.5} className="shrink-0" />}
+        <span className="truncate">{project?.name ?? 'No project'}</span>
         {!locked && <ChevronDown size={11} className={cn('picker-chevron shrink-0 opacity-60', open && 'rotate-180')} />}
       </button>
       <Popover open={open} onClose={close} anchor={anchor} placement="top-start" className="overflow-hidden">
@@ -270,30 +278,60 @@ function WorkspaceToggle({ chat }: { chat: Chat | null }): ReactNode {
   const setDraft = useStore((s) => s.setDraft)
   const projectId = chat ? chat.projectId : draft.projectId
   const project = projects.find((p) => p.id === projectId)
+  const anchor = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false)
+  const [branch, setBranch] = useState<string | null>(null)
 
+  const worktreeBranch = chat?.worktree?.branch
   useEffect(() => {
-    if (!chat && projectId) void window.galaxy.projects.git(projectId)
-  }, [chat, projectId])
+    setBranch(null)
+    if (!projectId || worktreeBranch) return
+    let current = true
+    void window.galaxy.projects.git(projectId).then((info) => { if (current) setBranch(info.branch) })
+    return () => { current = false }
+  }, [chat?.id, projectId, worktreeBranch])
 
   if (!project?.isGit) return null
   if (chat) {
+    const shown = worktreeBranch ?? branch
     return (
-      <span className="flex h-6 items-center gap-1.5 px-1 text-[12px] text-subtle" title={chat.worktree?.path}>
-        {chat.worktree ? <GitBranch size={12} /> : <Laptop size={12} />}
-        <span className="max-w-[220px] truncate">{chat.worktree ? chat.worktree.branch : chat.workspace === 'worktree' ? 'Worktree' : 'Local'}</span>
-      </span>
+      <>
+        {shown && (
+          <span className="flex h-6 min-w-0 items-center gap-1.5 px-1.5 text-[12.5px] text-muted" title="Branch">
+            <GitBranch size={12.5} className="shrink-0" />
+            <span className="max-w-[200px] truncate">{shown}</span>
+          </span>
+        )}
+        <span className="flex h-6 shrink-0 items-center gap-1.5 px-1.5 text-[12.5px] text-muted" title={chat.worktree?.path ?? project.path}>
+          <Laptop size={12.5} className="shrink-0" />
+          {chat.worktree || chat.workspace === 'worktree' ? 'Worktree' : 'This Mac'}
+        </span>
+      </>
     )
   }
+  const worktree = draft.workspace === 'worktree'
   return (
-    <Segmented
-      size="sm"
-      value={draft.workspace}
-      onChange={(workspace) => setDraft({ workspace })}
-      options={[
-        { value: 'local', label: (<><Laptop size={11.5} /> Local</>), title: 'Work directly in the project folder' },
-        { value: 'worktree', label: (<><GitBranch size={11.5} /> Worktree</>), title: 'Work on a new branch in an isolated git worktree' }
-      ]}
-    />
+    <>
+      {branch && (
+        <span className="flex h-6 min-w-0 items-center gap-1 px-1.5 text-[12.5px] text-muted" title="Current branch">
+          <span className="max-w-[160px] truncate">{branch}</span>
+        </span>
+      )}
+      <button
+        ref={anchor}
+        type="button"
+        onClick={() => setOpen(!open)}
+        className={cn('flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[12.5px] text-muted transition-colors hover:bg-hover hover:text-fg', open && 'bg-hover text-fg')}
+      >
+        {worktree ? <GitBranch size={12.5} className="shrink-0" /> : <Laptop size={12.5} className="shrink-0" />}
+        <span>{worktree ? 'New worktree' : 'This Mac'}</span>
+        <ChevronDown size={11} className={cn('picker-chevron shrink-0 opacity-60', open && 'rotate-180')} />
+      </button>
+      <Popover open={open} onClose={() => setOpen(false)} anchor={anchor} placement="top-start" className="w-[260px] p-1">
+        <MenuItem icon={<Laptop size={13.5} />} label="This Mac" selected={!worktree} onClick={() => { setDraft({ workspace: 'local' }); setOpen(false) }} />
+        <MenuItem icon={<GitBranch size={13.5} />} label="New worktree" selected={worktree} onClick={() => { setDraft({ workspace: 'worktree' }); setOpen(false) }} />
+      </Popover>
+    </>
   )
 }
 
@@ -323,8 +361,8 @@ function AttachmentChip({ file, onRemove }: { file: Attachment; onRemove(): void
   )
 }
 
-/** Everything in the one-line composer but the text and the model name: padding, gaps and the two round buttons. */
-const COMPACT_CHROME = 100
+/** Everything in the one-line composer but the text and the model name: padding, gaps and the round buttons. */
+const COMPACT_CHROME = 116
 /** Matches `.composer-compact .composer-model`. */
 const COMPACT_MODEL_MAX = 260
 
@@ -367,7 +405,7 @@ function ModeChip({ mode, onClear }: { mode: AgentMode; onClear(): void }): Reac
   return (
     <span
       title={description}
-      className="ml-1 flex h-7 shrink-0 items-center gap-1 rounded-full pl-2.5 pr-1 text-[13px] font-medium"
+      className="ml-1 flex h-6 shrink-0 items-center gap-1 rounded-full pl-2.5 pr-1 text-[13px] font-medium"
       style={{ color: tone, background: `color-mix(in srgb, ${tone} 14%, transparent)` }}
     >
       <Icon size={14} />
@@ -394,9 +432,9 @@ function AddMenu({ onAdd }: { onAdd(): void }): ReactNode {
       aria-label="Add context"
       onMouseDown={(event) => event.preventDefault()}
       onClick={onAdd}
-      className="composer-bubble flex h-7 w-7 items-center justify-center rounded-full bg-active text-muted transition-colors hover:bg-hover hover:text-fg"
+      className="composer-bubble flex h-6 w-6 items-center justify-center rounded-full bg-active text-muted transition-colors hover:bg-hover hover:text-fg"
     >
-      <Plus size={15} />
+      <Plus size={14} />
     </button>
   )
 }
@@ -497,6 +535,7 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
   const textarea = useRef<HTMLTextAreaElement>(null)
   const wrapProbe = useRef<HTMLDivElement>(null)
   const modelSlot = useRef<HTMLSpanElement>(null)
+  const extraSlot = useRef<HTMLSpanElement>(null)
   const messageBox = useRef<HTMLDivElement>(null)
   const layoutSnapshot = useRef<{ key: string; compact: boolean; height: number; positions: Map<Element, DOMRect> } | null>(null)
   const layoutAnimations = useRef<Animation[]>([])
@@ -583,7 +622,7 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
   const projectId = chat?.projectId ?? draft.projectId
   const hasOwnMessage = !chat?.side || (items ?? []).some((item) => item.kind === 'user' && !item.parentId)
   const followUp = !!chat && !edit && hasOwnMessage
-  const compact = followUp && !text.includes('\n') && !wrapped && attachments.length === 0 && comments.length === 0 && !acp && !mode
+  const compact = followUp && !text.includes('\n') && !wrapped && attachments.length === 0 && comments.length === 0
   const canSend = (text.trim().length > 0 || attachments.length > 0 || comments.length > 0) && !!model
 
   useEffect(() => {
@@ -825,7 +864,8 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
     if (!probe) return
     // The one-line box gives the text what the buttons and the model name leave over.
     const model = Math.min(modelSlot.current?.getBoundingClientRect().width ?? 0, COMPACT_MODEL_MAX)
-    probe.style.width = `max(1px, calc(100% - ${COMPACT_CHROME + model}px))`
+    const extra = extraSlot.current?.getBoundingClientRect().width ?? 0
+    probe.style.width = `max(1px, calc(100% - ${COMPACT_CHROME + model + extra}px))`
     const lineHeight = parseFloat(getComputedStyle(probe).lineHeight)
     setWrapped(probe.getBoundingClientRect().height > lineHeight + 1)
   }, [])
@@ -840,6 +880,7 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
     const observer = new ResizeObserver(measureWrap)
     observer.observe(probe)
     if (modelSlot.current) observer.observe(modelSlot.current)
+    if (extraSlot.current) observer.observe(extraSlot.current)
     return () => observer.disconnect()
   }, [key, followUp, approvalId, measureWrap])
 
@@ -1069,7 +1110,7 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
           {/* Everything shrinks and clips to the row. Chips wait while the agent runs; the usage bubble covers the task bar. */}
           <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-clip py-1.5 -my-1.5 pl-2 -ml-2 pr-2">
           {!compact && !chat && <ProjectChip chat={chat} />}
-          {!followUp && <WorkspaceToggle chat={chat} />}
+          {!followUp && !chat && <WorkspaceToggle chat={chat} />}
           {usageBubble && (
             <div className="group/att relative flex min-w-0 max-w-full">
               <button type="button" title="Open usage in Settings" onClick={() => { setUsageBubble(null); useStore.setState({ settingsOpen: 'usage' }) }} className={SUGGESTION_CHIP}>
@@ -1107,10 +1148,9 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
         className={cn(
-          'composer-swap input-shadow relative rounded-2xl bg-elev transition-shadow',
+          'composer-swap relative rounded-2xl border border-line bg-white',
           compact && 'composer-compact',
-          dragging && 'shadow-[0_0_0_2px_var(--blue)]!',
-          ultra && 'aurora-ring'
+          dragging && 'shadow-[0_0_0_2px_var(--blue)]!'
         )}
       >
         {followUp && (
@@ -1161,7 +1201,7 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
         )}
         <div className="composer-input relative">
         {chipTokens.length > 0 && (
-          <div ref={mirror} aria-hidden="true" className="composer-mention-mirror pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words px-4 pb-1 pt-3.5 text-[14.7px] leading-[1.55] text-fg">
+          <div ref={mirror} aria-hidden="true" className={cn('composer-mention-mirror pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words px-4 pb-1 text-[14px] leading-[1.55] text-fg', centered ? 'pt-3.5' : 'pt-2.5')}>
             <ComposerChips text={text} mentions={chipTokens} />
           </div>
         )}
@@ -1271,6 +1311,14 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
               setMention(null)
               return
             }
+            if (event.key === 'Tab' && event.shiftKey && !edit && modesAvailable) {
+              event.preventDefault()
+              // Agent (default), Plan, Ask, Multitask, then back to Agent. Multitask is skipped while Ultra is on.
+              const order: (AgentMode | undefined)[] = [undefined, 'plan', 'ask', 'multitask']
+              const cycle = order.filter((value) => !(value === 'multitask' && runConfig.ultra))
+              setComposerMode(key, cycle[(cycle.indexOf(mode) + 1) % cycle.length])
+              return
+            }
             if (event.key === 'Backspace' && mode && event.currentTarget.selectionStart === 0 && event.currentTarget.selectionEnd === 0) {
               event.preventDefault()
               return
@@ -1283,30 +1331,33 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
           placeholder={mode ? MODES[mode].placeholder : compact ? 'Send follow-up' :
             acp && model
               ? chat
-                ? running ? `Queue a follow-up for ${model.name}…` : `Reply to ${model.name}`
+                ? running ? `Queue a follow-up for ${model.name}…` : 'Send follow-up'
                 : `Ask ${model.name} to build, fix, or explain something`
-              : chat ? (running ? 'Queue a follow-up…' : 'Ask for follow-up changes') : 'Describe a task, ask a question, or paste an error'
+              : chat ? (running ? 'Queue a follow-up…' : 'Send follow-up') : 'Plan, build, / for skills, @ for context'
           }
-          className={cn('relative block max-h-[40vh] w-full resize-none', centered ? 'min-h-[80px]' : 'min-h-[44px]', 'bg-transparent px-4 pb-1 pt-3.5 text-[14.7px] leading-[1.55] placeholder:text-subtle', chipTokens.length > 0 && 'text-transparent caret-[var(--fg)]')}
+          className={cn('relative block max-h-[40vh] w-full resize-none', centered ? 'min-h-[66px]' : 'min-h-[42px]', 'bg-transparent px-4 pb-1', centered ? 'pt-3.5' : 'pt-2.5', 'text-[14px] leading-[1.55] placeholder:text-subtle', chipTokens.length > 0 && 'text-transparent caret-[var(--fg)]')}
         />
         </div>
-        <div className="composer-toolbar flex flex-wrap items-center gap-0.5 px-2 pb-2 pt-1">
+        <div className={cn('composer-toolbar flex flex-wrap items-center gap-0.5 px-2.5 pt-1', centered ? 'pb-2.5' : 'pb-[7px]')}>
           <div className="composer-options flex min-w-0 flex-wrap items-center gap-0.5">
             <AddMenu onAdd={insertMention} />
-            {mode && <ModeChip mode={mode} onClear={() => { setComposerMode(key, undefined); textarea.current?.focus() }} />}
-            {/* ACP agents bring their own session options. The model picker shows their model and effort; the rest sit here. */}
-            {acp && <AcpOptions />}
+            <span ref={extraSlot} className="composer-extra flex min-w-0 items-center gap-0.5 empty:hidden">
+              {mode && <ModeChip mode={mode} onClear={() => { setComposerMode(key, undefined); textarea.current?.focus() }} />}
+              {/* ACP agents bring their own session options. The model picker shows their model and effort; the rest sit here. */}
+              {acp && <AcpOptions inline={compact} />}
+            </span>
           </div>
           <div className="composer-actions ml-auto flex min-w-0 max-w-full items-center">
             <span ref={modelSlot} className="composer-model flex min-w-0 items-center"><ModelPicker noUltra={mode === 'multitask' || !ultraMode} /></span>
+            {!edit && <PermissionPicker />}
             {running && !canSend ? (
               <button
                 type="button"
                 title="Stop"
                 onClick={() => chat && void window.galaxy.chats.stop(chat.id)}
-                className="composer-bubble ml-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent transition-opacity hover:opacity-85"
+                className="composer-bubble ml-1.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent transition-opacity hover:opacity-85"
               >
-                <Square size={10.5} className="fill-current" />
+                <Square size={9} className="fill-current" />
               </button>
             ) : (
               <button
@@ -1315,24 +1366,42 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
                 disabled={!canSend}
                 onClick={() => void submit()}
                 className={cn(
-                  'composer-bubble ml-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors',
-                  canSend ? (ultra ? 'aurora-fill text-white' : 'bg-accent text-on-accent hover:opacity-85') : 'bg-active text-subtle'
+                  'composer-bubble ml-1.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-colors',
+                  canSend ? (ultra ? 'bg-ultra text-white hover:opacity-85' : 'bg-accent text-on-accent hover:opacity-85') : 'bg-active text-subtle'
                 )}
               >
-                <ArrowUp size={15} strokeWidth={2.4} />
+                <ArrowUp size={14} strokeWidth={2.4} />
               </button>
             )}
           </div>
         </div>
       </div>}
-      <div className="mt-2 flex min-h-7 items-center justify-start gap-1 [&>div:first-child]:pr-0 [&>button:first-child]:pr-0">
-        {footer ?? <SubscriptionPicker />}
-        {!edit && <PermissionPicker />}
+      <div className={cn('flex min-h-6.5 items-center justify-start gap-1', centered ? 'mt-2.5 flex-wrap gap-1.5 gap-y-2' : 'mt-2')}>
+        {footer ?? <SubscriptionPicker plain={followUp} />}
+        {!edit && chat && !chat.side && <WorkspaceToggle chat={chat} />}
+        {/* Each mode pill hides while its mode is on; the mode chip in the box shows it instead. */}
+        {centered && !edit && modesAvailable && (
+          <>
+            {mode !== 'plan' && (
+              <button type="button" onClick={() => { setComposerMode(key, 'plan'); textarea.current?.focus() }} className={MODE_PILL}>
+                Plan a new idea
+                <kbd className="font-sans text-[11.5px] text-subtle">⇧Tab</kbd>
+              </button>
+            )}
+            {mode !== 'multitask' && (
+              <button type="button" onClick={() => { setComposerMode(key, 'multitask'); textarea.current?.focus() }} className={MODE_PILL}>
+                Multitask
+              </button>
+            )}
+          </>
+        )}
         {chat && model && <span className="ml-auto flex"><ContextRing used={chat.usage.contextTokens} size={runConfig.context ?? 200_000} subscription={model.subscription} /></span>}
       </div>
     </div>
   )
 }
+
+const MODE_PILL = 'flex h-6.5 shrink-0 items-center gap-1.5 rounded-full border border-line-strong px-3 text-[12.5px] text-muted transition-colors hover:bg-hover hover:text-fg'
 
 const EMPTY: Attachment[] = []
 const NO_COMMENTS: ComposerComment[] = []
@@ -1387,7 +1456,7 @@ function ChatError({ message, onDismiss }: { message: string; onDismiss: () => v
 
 /** Round chips above the box mid-chat: Continue after a stopped turn, and Commit while the folder has uncommitted changes. */
 /** The suggestion bubbles above the message box. */
-const SUGGESTION_CHIP = 'flex h-7.5 min-w-0 items-center gap-1.5 rounded-full bg-elev px-3 text-[12.5px] text-fg input-shadow transition-colors hover:bg-hover'
+const SUGGESTION_CHIP = 'flex h-[26px] min-w-0 items-center gap-1.5 rounded-full border border-line bg-white px-2.5 text-[12.5px] text-fg transition-colors hover:bg-hover'
 
 function ChatChips({ chat, items }: { chat: Chat; items: Item[] | undefined }): ReactNode {
   const cwd = useStore((s) => chat.worktree?.path ?? s.projects.find((entry) => entry.id === chat.projectId)?.path)

@@ -46,6 +46,7 @@
   --amber: #e2a336;
   --orange: #f0883e;
   --blue: #78aef5;
+  --comment: #5b9cf0;
   --purple: #a78bfa;
   --slider: #4a86f7;
   --diff-add: rgba(76, 195, 138, 0.13);
@@ -67,33 +68,34 @@
 
 :root[data-theme='light'] {
   color-scheme: light;
-  --bg: #fbfbf9;
-  --bg-sidebar: #f2f1ed;
+  --bg: #f9f9f9;
+  --bg-sidebar: #ebebeb;
   --bg-elev: #ffffff;
-  --bg-inset: #f4f3ef;
-  --bg-hover: rgba(38, 37, 30, 0.055);
-  --bg-active: rgba(38, 37, 30, 0.09);
-  --border: rgba(38, 37, 30, 0.1);
-  --border-strong: rgba(38, 37, 30, 0.2);
-  --fg: #26251e;
-  --fg-muted: #6c6b63;
-  --fg-subtle: #9c9b93;
-  --accent: #26251e;
+  --bg-inset: #ededed;
+  --bg-hover: rgba(23, 22, 18, 0.055);
+  --bg-active: rgba(23, 22, 18, 0.09);
+  --border: rgba(23, 22, 18, 0.1);
+  --border-strong: rgba(23, 22, 18, 0.2);
+  --fg: #22211d;
+  --fg-muted: #6c6b66;
+  --fg-subtle: #9b9b96;
+  --accent: #22211d;
   --on-accent: #fbfbf9;
   --green: #1f8a52;
   --red: #c9382c;
   --amber: #a86a06;
   --orange: #c4560f;
   --blue: #1f65c1;
+  --comment: #4a8fe3;
   --purple: #7c4ddb;
   --slider: #3b7cf5;
   --diff-add: rgba(31, 138, 82, 0.1);
   --diff-add-gutter: rgba(31, 138, 82, 0.28);
   --diff-del: rgba(201, 56, 44, 0.09);
   --diff-del-gutter: rgba(201, 56, 44, 0.26);
-  --shadow-popover: 0 0 0 1px rgba(38, 37, 30, 0.1), 0 12px 32px rgba(38, 37, 30, 0.14), 0 2px 6px rgba(38, 37, 30, 0.06);
-  --shadow-input: 0 0 0 1px rgba(38, 37, 30, 0.11), 0 6px 20px rgba(38, 37, 30, 0.07);
-  --input-ring: rgba(38, 37, 30, 0.11);
+  --shadow-popover: 0 0 0 1px rgba(23, 22, 18, 0.1), 0 12px 32px rgba(23, 22, 18, 0.14), 0 2px 6px rgba(23, 22, 18, 0.06);
+  --shadow-input: 0 0 0 1px rgba(23, 22, 18, 0.11), 0 6px 20px rgba(23, 22, 18, 0.07);
+  --input-ring: rgba(23, 22, 18, 0.11);
   --hl-keyword: #8b3fc7;
   --hl-string: #2f7d3b;
   --hl-number: #b0590f;
@@ -112,7 +114,7 @@
 }
 
 :root[data-theme='light'] :is(.chat-surface, .settings-surface) {
-  --bg: #ffffff;
+  --bg: #f9f9f9;
 }
 
 /* Dark keeps cards and inputs a step off the surface; light lets them blend in. */
@@ -247,10 +249,9 @@
 ::-webkit-scrollbar-corner {
   background: transparent;
 }
-/* The model picker's scrollbar shows only on hover, and see-through. */
-.picker-scroll:hover::-webkit-scrollbar-thumb {
-  background-color: color-mix(in srgb, var(--fg) 16%, transparent);
-}
+/* The model picker draws its own scroll thumb over the rows, so the native bar takes no room. */
+.picker-scroll { scrollbar-width: none; }
+.picker-scroll::-webkit-scrollbar { width: 0; height: 0; }
 
 /* Activity text: a soft highlight sweeping across the label while work is in flight. */
 @keyframes sweep {
@@ -720,11 +721,6 @@
 
 .chat-turn + .chat-turn { padding-top: 20px; }
 
-.chat-turn > .group\/user {
-  position: sticky;
-  top: 16px;
-  z-index: 20;
-}
 
 .composer-swap {
   animation: composer-swap-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -732,9 +728,9 @@
 }
 .composer-bubble {
   box-sizing: border-box;
-  width: 28px;
-  height: 28px;
-  min-width: 28px;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
   padding: 0;
   flex-shrink: 0;
   border-radius: 50%;
@@ -752,15 +748,15 @@
 .composer-wrap-probe {
   white-space: pre-wrap;
   overflow-wrap: break-word;
-  font-size: 14.7px;
+  font-size: 14px;
   line-height: 1.55;
 }
 .composer-compact {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 8px;
-  border-radius: 28px;
+  gap: 2px;
+  padding: 7px;
+  border-radius: 9999px;
 }
 .composer-compact .composer-toolbar,
 .composer-compact .composer-options,
@@ -771,7 +767,9 @@
   border-radius: 50%;
   background: var(--bg-active);
 }
-.composer-compact .composer-input { order: 1; flex: 1; min-width: 0; }
+.composer-compact .composer-input { order: 2; flex: 1; min-width: 0; }
+/* The mode chip and an ACP agent's options sit just before the model name. */
+.composer-compact .composer-extra { order: 1; flex-shrink: 0; }
 /* The placeholder is not measured by the wrap probe, so it must never take a second line. */
 .composer-compact .composer-input textarea::placeholder {
   white-space: nowrap;
@@ -780,13 +778,14 @@
 }
 .composer-compact .composer-input textarea,
 .composer-compact .composer-mention-mirror {
-  min-height: 28px;
-  padding: 2.5px 8px;
+  min-height: 24px;
+  padding: 1.5px 8px;
 }
 /* Sized to the model name and effort, so neither is cut off; very long names still truncate. */
-.composer-compact .composer-model { order: 2; width: auto; max-width: 260px; flex-shrink: 0; justify-content: flex-end; }
+.composer-compact .composer-model { order: 3; width: auto; max-width: 260px; flex-shrink: 0; justify-content: flex-end; }
 .composer-compact .composer-model > button { max-width: 100%; }
-.composer-compact .composer-actions > button { order: 3; margin-left: 0; }
+.composer-compact .composer-actions > button { order: 4; margin-left: 0; }
+.composer-compact .composer-actions > button:last-child { margin-left: 6px; }
 
 @media (prefers-reduced-motion: reduce) {
   .composer-swap { animation: none; transition: none; }
@@ -908,11 +907,6 @@
   color: var(--fg);
 }
 
-:root[data-theme='light'] .app-shell[data-new-ui] .sidebar-surface {
-  background: #f9fafa;
-  box-shadow: inset -1px 0 var(--border);
-  color: var(--fg);
-}
 
 .app-shell[data-new-ui] .settings-surface {
   margin: 0;
@@ -998,3 +992,7 @@
 .input-shadow:focus-within {
   box-shadow: 0 0 0 1px var(--input-ring), 0 1px 12px rgba(0, 0, 0, 0.14);
 }
+
+/* Turns a restore took out, shown below the message box until something new is sent: user messages go grey and cannot be restored again. */
+.undone-turns .bubble-ring { opacity: 0.5; }
+.undone-turns [aria-label="Restore checkpoint"] { display: none; }

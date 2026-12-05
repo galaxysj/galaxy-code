@@ -35,7 +35,6 @@ import {
   type AutoRouterSettings,
   type BrowserDataKind,
   type BrowserLinkTarget,
-  type BrowserAnnotationMode,
   type BrowserSearchEngine,
   type ComputerMode,
   type ComputerImageFormat,
@@ -1498,6 +1497,9 @@ function AgentsSection(): ReactNode {
         <RowItem label="Use AI subscriptions" hint="Turns every agent below on or off.">
           <Switch checked={enabled} onChange={(acpEnabled) => void update({ acpEnabled })} label="Use AI subscriptions" />
         </RowItem>
+        <RowItem label="Show ACP options" hint="Show an agent's own options, such as its mode, in the message box. They stay hidden in the one-line box. Sign-in prompts always show.">
+          <Switch checked={settings.showAcpOptions === true} onChange={(showAcpOptions) => void update({ showAcpOptions })} label="Show ACP options" />
+        </RowItem>
       </Card>
       {editing === 'new' && (
         <div className="mb-2.5">
@@ -2104,16 +2106,6 @@ function BrowserSection(): ReactNode {
               options={[
                 { value: 'built-in', label: 'Built-in' },
                 { value: 'default', label: 'Default browser' }
-              ]}
-            />
-          </RowItem>
-          <RowItem label="Default annotation mode" hint="Comment marks an element or area. Design draws freely with a pen, or picks an element.">
-            <Segmented<BrowserAnnotationMode>
-              value={settings.browserAnnotationMode}
-              onChange={(browserAnnotationMode) => void update({ browserAnnotationMode })}
-              options={[
-                { value: 'comment', label: 'Comment' },
-                { value: 'design', label: 'Design' }
               ]}
             />
           </RowItem>

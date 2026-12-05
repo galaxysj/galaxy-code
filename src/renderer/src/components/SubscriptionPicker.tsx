@@ -7,7 +7,8 @@ import { SUBSCRIPTION_LABELS } from './ModelPicker'
 import { SubscriptionIcon } from './SubscriptionIcon'
 import { MenuItem, MenuSeparator, Popover, Spinner } from './ui'
 
-export function SubscriptionPicker(): ReactNode {
+/** Picks the harness. Once the chat has started it reads as plain text, like the workspace beside it (`plain`). */
+export function SubscriptionPicker({ plain = false }: { plain?: boolean }): ReactNode {
   const anchor = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const { subscription } = useRunConfig()
@@ -39,13 +40,13 @@ export function SubscriptionPicker(): ReactNode {
           setOpen(!open)
           if (!open) void refresh()
         }}
-        className={cn('flex h-7 min-w-0 max-w-[150px] items-center gap-1.5 rounded-lg px-2 text-[12.5px] text-muted transition-colors hover:bg-hover hover:text-fg disabled:pointer-events-none', open && 'bg-hover text-fg')}
+        className={cn('flex min-w-0 max-w-[180px] shrink-0 items-center gap-1.5 text-[12.5px]', plain ? 'h-6 rounded-md px-1.5' : 'h-6.5 rounded-full border border-line-strong px-2.5', 'text-muted transition-colors hover:bg-hover hover:text-fg disabled:pointer-events-none disabled:opacity-60', open && 'bg-active text-fg')}
       >
         <SubscriptionIcon subscription={subscription} />
         <span className="truncate">{label}</span>
         <ChevronDown size={12} className={cn('picker-chevron shrink-0 opacity-60', open && 'rotate-180')} />
       </button>
-      <Popover open={open} onClose={close} anchor={anchor} placement="top-start" className="w-[244px] p-1">
+      <Popover open={open} onClose={close} anchor={anchor} placement="bottom-start" className="w-[244px] p-1">
         <div className="flex h-7 items-center justify-between px-2 text-[11px] font-medium text-subtle">
           <span className={cn(loading && 'shimmer')}>Subscription</span>
           {loading && <Spinner size={11} />}
