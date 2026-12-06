@@ -499,7 +499,7 @@ function ContextCard({ used, size, breakdown, onClose, anchor }: { used: number;
   const total = Math.max(used, fixed)
   const rows = CONTEXT_PARTS.filter((part) => (values[part.key] ?? 0) > 0)
   return (
-    <div className="pop-in fixed z-30 rounded-2xl border border-line bg-white px-5 pb-3 pt-3.5 text-[15px] text-fg" style={rect ? { left: rect.left, width: rect.width, bottom: window.innerHeight - rect.top + 10 } : { right: 16, bottom: 120, width: 560 }}>
+    <div className="pop-in fixed z-30 rounded-2xl border border-line bg-elev px-5 pb-3 pt-3.5 text-[15px] text-fg" style={rect ? { left: rect.left, width: rect.width, bottom: window.innerHeight - rect.top + 10 } : { right: 16, bottom: 120, width: 560 }}>
       <div className="flex items-center gap-2.5">
         <span>Context Usage</span>
         <button type="button" aria-label="Close" title="Close" onClick={onClose} className="ml-auto flex h-6 w-6 items-center justify-center rounded-md text-subtle hover:bg-hover hover:text-fg"><Minus size={16} /></button>
@@ -1331,7 +1331,7 @@ export function Composer({ centered, edit, footer, agent }: { centered?: boolean
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
         className={cn(
-          'composer-swap relative rounded-2xl border border-line bg-white',
+          'composer-swap light-surface relative rounded-2xl border border-line bg-white',
           compact && 'composer-compact',
           dragging && 'shadow-[0_0_0_2px_var(--blue)]!'
         )}
@@ -1643,7 +1643,7 @@ function ChatError({ message, onDismiss }: { message: string; onDismiss: () => v
 
 /** Round chips above the box mid-chat: Continue after a stopped turn, and Commit while the folder has uncommitted changes. */
 /** The suggestion bubbles above the message box. */
-const SUGGESTION_CHIP = 'flex h-[26px] min-w-0 items-center gap-1.5 rounded-full border border-line bg-white px-2.5 text-[12.5px] text-fg transition-colors hover:bg-hover'
+const SUGGESTION_CHIP = 'light-surface flex h-[26px] min-w-0 items-center gap-1.5 rounded-full border border-line bg-white px-2.5 text-[12.5px] text-fg transition-colors hover:bg-hover'
 
 function ChatChips({ chat, items }: { chat: Chat; items: Item[] | undefined }): ReactNode {
   const cwd = useStore((s) => chat.worktree?.path ?? s.projects.find((entry) => entry.id === chat.projectId)?.path)
