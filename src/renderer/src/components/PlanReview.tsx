@@ -74,7 +74,7 @@ export function ReviewPlanCard({ items, root }: { items: Item[]; root: string | 
   if (!latest || !info) return null
   if (collapsed) {
     return (
-      <div className="plan-review pop-in mb-2 flex items-center gap-3 rounded-2xl border border-line bg-elev py-2 pl-5 pr-2.5 text-[15px]">
+      <div className="plan-review pop-in mb-2 flex items-center gap-3 rounded-2xl border border-line bg-white py-2 pl-5 pr-2.5 text-[15px]">
         <button type="button" onClick={() => useStore.getState().openFile(latest.path)} className="min-w-0 flex-1 truncate text-left">
           <span className="text-muted">Review Plan</span>
           <span className="ml-2 text-fg">{info.name}</span>
@@ -87,7 +87,7 @@ export function ReviewPlanCard({ items, root }: { items: Item[]; root: string | 
     )
   }
   return (
-    <div className="plan-review pop-in mb-2 rounded-2xl border border-line bg-elev px-5 pb-3 pt-3.5 text-[15px] text-fg">
+    <div className="plan-review pop-in mb-2 rounded-2xl border border-line bg-white px-5 pb-3 pt-3.5 text-[15px] text-fg">
       <div className="flex items-center gap-2.5">
         <span className="min-w-0 flex-1 text-muted">Review Plan</span>
         <button type="button" aria-label="Minimize plan" title="Minimize" onClick={() => setCollapsed(true)} className="ml-auto flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-subtle hover:bg-hover hover:text-fg">
