@@ -74,8 +74,7 @@ export function ApprovalPrompt({ chatId, item, remaining, onRespond }: {
         </div>
         <div className="mt-3 flex flex-wrap items-center justify-end gap-1.5">
           <Button size="sm" className="mr-auto" onClick={() => void respond('deny')}>Decline</Button>
-          {approval.sessionKey && approval.sessionLabel && <Button size="sm" title={approval.sessionLabel} onClick={() => void respond('allow-session')}>Allow in this chat</Button>}
-          <Button variant="danger" size="sm" onClick={() => void respond('allow')}>Allow full access</Button>
+          <button type="button" onClick={() => void respond('allow')} className="flex h-8 items-center rounded-lg bg-danger px-3 text-[13px] font-medium text-white hover:opacity-90">Allow full access</button>
         </div>
       </section>
     )

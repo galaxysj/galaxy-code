@@ -75,7 +75,7 @@ The OpenRouter key also powers chat title generation, image generation, Auto app
 
 ## Permissions and data
 
-Permission modes include `Ask`, `Auto`, `Accept edits`, and `Full access`. The default is `Auto`, which requires an OpenRouter key for action review. Reading files and read-only commands inside the project folder never ask for approval. Subagents ask for approval under the chat's permission mode, and their requests appear in the open subagent tab. Approval behavior also depends on the connected agent's permission support.
+Permission modes include `Ask`, `Auto`, `Accept edits`, and `Full access`. The default is `Auto`, which requires an OpenRouter key for action review. Reading files and read-only commands inside the project folder never ask for approval. Full control of the computer is asked every time, with a red Allow and no always option. Subagents ask for approval under the chat's permission mode, and their requests appear in the open subagent tab. Approval behavior also depends on the connected agent's permission support.
 
 Settings, project lists, conversations, and checkpoints are stored in Electron's `userData` directory. When using APIs or external agents, task context is sent to the corresponding service.
 

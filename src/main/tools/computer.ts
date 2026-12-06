@@ -52,9 +52,7 @@ function askFullControl(ctx: ToolContext, reason: unknown): Promise<GateResult> 
     kind: 'computer',
     action: { tool: 'Computer', request: 'full screen control', reason },
     reason: typeof reason === 'string' ? reason : undefined,
-    fullAccess: true,
-    sessionKey: 'computer-full',
-    sessionLabel: 'Allow full access to the computer in this chat'
+    fullAccess: true
   })
 }
 

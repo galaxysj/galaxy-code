@@ -252,6 +252,15 @@
     .ub.sec { border: 1px solid var(--border-strong); background: var(--bg-elev); }
     .ub.pri { background: var(--accent); color: var(--on-accent); }
     .ub kbd { font-family: var(--font-sans); font-size: 10.5px; opacity: 0.6; }
+    .approval.danger { box-shadow: 0 0 0 1px color-mix(in srgb, var(--red) 40%, transparent), var(--shadow-input); }
+    .approval.danger .top > svg { color: var(--red); }
+    .approval .sub-t { color: var(--fg-subtle); font-weight: 400; margin-left: 6px; }
+    .approval .cmd { margin-top: 8px; font-family: var(--font-mono); font-size: 12.5px; word-break: break-all; }
+    .approval .cmd .dollar { color: var(--fg-subtle); }
+    .ub.plain { color: var(--fg-muted); }
+    .ub.soft { background: var(--bg-hover); }
+    .ub.blue { background: #3b82f6; color: #fff; }
+    .ub.red { background: var(--red); color: #fff; }
     .pop { border-radius: 10px; background: var(--bg-elev); box-shadow: var(--shadow-popover); padding: 4px; text-align: left; }
     .opt { display: flex; gap: 10px; padding: 8px 10px; border-radius: 6px; }
     .opt.on { background: var(--bg-hover); }
@@ -560,7 +569,7 @@
       <div class="wrap">
         <div class="eyebrow">Permissions</div>
         <h2>You decide how much the agent can do.</h2>
-        <p class="sub">Pick a permission mode per chat, or per subagent. When an action needs you, the approval takes the composer's place until you answer. Reading files inside the project never asks.</p>
+        <p class="sub">Pick a permission mode per chat, or per subagent. When an action needs you, the approval takes the composer's place until you answer. Reading files inside the project never asks, and full control of the computer is asked every time, with no always option.</p>
         <div class="perm">
           <div>
             <div class="label">Permission mode</div>
@@ -575,18 +584,31 @@
             <div class="label">Approval request</div>
             <div class="approval" role="img" aria-label="Approval request for a terminal command">
               <div class="top">
-                <svg class="i"><use href="#i-shield-alert"/></svg>
+                <svg class="i"><use href="#i-terminal"/></svg>
                 <div style="min-width:0;flex:1">
-                  <div class="q">Allow this action?</div>
-                  <div class="what">Run git push origin fix/checkout-flake</div>
-                  <p class="why">Pushing publishes commits to a shared remote.</p>
+                  <div class="q">Push the fix branch <span class="sub-t">git</span></div>
+                  <div class="cmd"><span class="dollar">$ </span>git push origin fix/checkout-flake</div>
                 </div>
               </div>
               <div class="btns">
-                <span class="ub ghost">Decline with a note</span>
-                <span class="ub sec">Decline</span>
-                <span class="ub sec">Allow in this chat</span>
-                <span class="ub pri">Allow <kbd>&#8984;&#8629;</kbd></span>
+                <span class="ub ghost">Skip with a note</span>
+                <span class="ub plain">Skip</span>
+                <span class="ub soft">Always Run <kbd>&#8679;&#8629;</kbd></span>
+                <span class="ub blue">Run <kbd>&#8629;</kbd></span>
+              </div>
+            </div>
+            <div class="label" style="margin-top:22px">Full computer control</div>
+            <div class="approval danger" role="img" aria-label="Request for full control of the computer">
+              <div class="top">
+                <svg class="i"><use href="#i-grid"/></svg>
+                <div style="min-width:0;flex:1">
+                  <div class="q">Allow full access to the computer?</div>
+                  <p class="why">The agent will see your screen and use your mouse and keyboard in any app until this turn ends. Press Esc at any time to take it back.</p>
+                </div>
+              </div>
+              <div class="btns">
+                <span class="ub ghost">Decline</span>
+                <span class="ub red">Allow full access</span>
               </div>
             </div>
           </div>
