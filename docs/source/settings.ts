@@ -10,6 +10,7 @@ export function defaultSettings(): Settings {
     toolDensity: 'default',
     foldWork: true,
     expandToolCalls: true,
+    statusBarType: 'planning',
     defaultPermissionMode: 'auto',
     permissionDefaultsVersion: 1,
     defaultModelKey: null,

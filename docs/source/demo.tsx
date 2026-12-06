@@ -26,7 +26,7 @@ const makeChat = (id: string, title: string, projectId = 'storefront'): Chat => 
   permissionMode: 'auto', workspace: 'local', worktree: null,
   usage: { inputTokens: 48200, outputTokens: 2400, contextTokens: 48200, cost: 0.12 }, queued: []
 })
-const chats = [makeChat('checkout', 'Fix flaky checkout test'), makeChat('auth', 'Review authentication flow'), makeChat('picker', 'Improve model picker', 'galaxy')]
+const chats = [makeChat('checkout', 'Fix flaky checkout test'), makeChat('team', 'Split the cart rewrite across subagents'), makeChat('auth', 'Review authentication flow'), makeChat('picker', 'Improve model picker', 'galaxy')]
 const diff = { path: '/Projects/storefront/tests/e2e/checkout.spec.ts', added: 2, removed: 1, patch: "@@ -14,3 +14,4 @@\n   await page.click('#add-to-cart')\n-  await page.waitForTimeout(500)\n+  await page.waitForResponse((res) =>\n+    res.url().includes('/api/cart'))\n   await page.click('#checkout')" }
 const item = (id: string, rest: Record<string, unknown>) => ({ id, ts: now - 50000, ...rest }) as Item
 const history: Record<string, Item[]> = {
@@ -37,6 +37,17 @@ const history: Record<string, Item[]> = {
     item('test', { kind: 'tool', tool: 'bash', name: 'shell', title: 'Ran checkout tests', input: { command: 'npm test -- checkout' }, status: 'done', output: '✓ completes an order (1.8s)\n✓ keeps the cart after reload (1.2s)\n\nTests: 2 passed, 2 total' }),
     item('answer', { kind: 'assistant', text: 'The test waited a fixed **500 ms** for the cart to sync, but the request sometimes takes longer. It now waits for the `/api/cart` response.\n\nAll 20 repeated runs pass.' }),
     item('turn', { kind: 'turn', durationMs: 41000 })
+  ],
+  team: [
+    item('team-q', { kind: 'user', text: 'Rewrite the cart: move state to a store, add a drawer UI and cover it with tests.', attachments: [], revertible: true }),
+    item('team-a1', { kind: 'tool', tool: 'agent', name: 'Agent', title: 'Cart store', input: { description: 'Cart store', prompt: 'Move cart state into a store with add, remove and total.' }, status: 'done', meta: { agentType: 'general' }, output: 'Moved cart state into src/cart/store.ts with add, remove and total selectors.' }),
+    item('team-a1-msg', { kind: 'assistant', parentId: 'team-a1', text: 'Created `src/cart/store.ts` and switched the cart page to read from it.' }),
+    item('team-a2', { kind: 'tool', tool: 'agent', name: 'Agent', title: 'Cart drawer UI', input: { description: 'Cart drawer UI', prompt: 'Add a slide-in cart drawer.' }, status: 'done', meta: { agentType: 'general' }, output: 'Added CartDrawer with a quantity stepper and a checkout button.' }),
+    item('team-a2-msg', { kind: 'assistant', parentId: 'team-a2', text: 'Added `CartDrawer.tsx` with a quantity stepper and a checkout button.' }),
+    item('team-a3', { kind: 'tool', tool: 'agent', name: 'Agent', title: 'Cart tests', input: { description: 'Cart tests', prompt: 'Cover the store and the drawer with tests.' }, status: 'done', meta: { agentType: 'general' }, output: 'Added 6 tests for the store and 3 for the drawer.' }),
+    item('team-a3-msg', { kind: 'assistant', parentId: 'team-a3', text: 'Wrote tests for adding, removing and totals, and for the drawer states.' }),
+    item('team-answer', { kind: 'assistant', text: 'Three subagents worked in parallel:\n\n- **Cart store**: state now lives in `src/cart/store.ts`.\n- **Cart drawer UI**: a slide-in drawer with a quantity stepper.\n- **Cart tests**: 9 new tests.\n\nOpen any subagent tab to see its work or message it.' }),
+    item('team-turn', { kind: 'turn', durationMs: 73000 })
   ],
   auth: [item('auth-q', { kind: 'user', text: 'Review the authentication flow and suggest improvements.', attachments: [] }), item('auth-a', { kind: 'assistant', text: 'The session middleware validates the token before each protected route. I would add coverage for expired sessions and make the refresh failure state clearer.' })],
   picker: [item('picker-q', { kind: 'user', text: 'Make the model picker easier to navigate.', attachments: [] }), item('picker-a', { kind: 'assistant', text: 'Models are grouped by provider, with search at the top. You can try the model picker below to explore the current UI.' })]
@@ -96,7 +107,7 @@ function navigateBrowser(value: string, tabId?: string, record = true): void {
   if (shownBrowser === tabId && browserSurface) browserSurface.src = url.href
 }
 const api: GalaxyApi = {
-  bootstrap: async () => ({ settings, secrets: { openRouterKey: true, openRouterKeyHint: 'Demo account', providerKeys: {} }, projects, chats, models, imageModels: resolveImageModels(), mcp: [], platform: 'darwin', homeDir: '/Projects', version: '1.0.0' }),
+  bootstrap: async () => ({ settings, secrets: { openRouterKey: true, openRouterKeyHint: 'Demo account', providerKeys: {} }, projects, chats, models, imageModels: resolveImageModels(), mcp: [], platform: 'darwin', homeDir: '/Projects', version: '2.0.0' }),
   windows: { ready: async () => {}, create: async () => useStore.getState().newChat() },
   settings: {
     update: async (patch: object) => Object.assign(settings, patch), creditsLocked: async () => false,
