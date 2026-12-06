@@ -6,6 +6,8 @@
   <title>Galaxy Code interactive demo</title>
   <link rel="stylesheet" href="galaxy-code.css">
   <style>
+    /* In the web demo the message box and its chips follow the theme instead of staying white. */
+    :root[data-theme='dark'] .light-surface{background:#232323!important;--fg:#e7e7e5;--fg-muted:#9b9b97;--fg-subtle:#6a6a67;--accent:#ededeb;--on-accent:#141414;--bg-hover:rgba(255,255,255,.055);--bg-active:rgba(255,255,255,.09);--border:rgba(255,255,255,.08);--border-strong:rgba(255,255,255,.15);--input-ring:rgba(255,255,255,.09);--bg-elev:#232323;--bg-inset:#151515}
     .demo-lights{position:fixed;left:16px;top:17px;display:flex;gap:8px;z-index:40;pointer-events:none}
     .demo-lights i{width:12px;height:12px;border-radius:50%;background:#ff5f57}
     .demo-lights i:nth-child(2){background:#febc2e}
