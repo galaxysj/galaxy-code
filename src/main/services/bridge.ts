@@ -108,7 +108,7 @@ class Bridge {
   }
 
   private buildServer(context: BridgeContext): Server {
-    const server = new Server({ name: 'galaxy-code', version: '0.1.0' }, { capabilities: { tools: {} } })
+    const server = new Server({ name: 'galaxy-code', version: '2.0.0' }, { capabilities: { tools: {} } })
 
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
       tools: context.tools.map((tool) => ({

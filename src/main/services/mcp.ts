@@ -92,7 +92,7 @@ class McpManager {
     this.notify()
 
     try {
-      const client = new Client({ name: 'galaxy-code', version: '0.1.0' }, { capabilities: {} })
+      const client = new Client({ name: 'galaxy-code', version: '2.0.0' }, { capabilities: {} })
       if (config.transport === 'stdio') {
         if (!config.command?.trim()) throw new Error('No command configured')
         const env: Record<string, string> = {}

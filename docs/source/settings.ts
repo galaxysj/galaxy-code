@@ -1,3 +1,4 @@
+import { defaultAutoRouter } from '../../src/shared/catalog'
 import { ACP_ACCOUNTS, type AccountId, type Settings } from '../../src/shared/types'
 const ACCOUNT_IDS: AccountId[] = ['claude', 'codex', ...ACP_ACCOUNTS]
 
@@ -6,6 +7,7 @@ export function defaultSettings(): Settings {
   for (const id of ACCOUNT_IDS) accounts[id] = { enabled: true, binaryPath: '' }
   return {
     theme: 'system',
+    newUi: true,
     terminalOutput: 'foreground',
     toolDensity: 'default',
     foldWork: true,
@@ -23,12 +25,13 @@ export function defaultSettings(): Settings {
     inlineModelId: null,
     instantCommit: false,
     instantPush: false,
-    modelPickerStyle: 'default',
+    ultraMode: true,
     commitMessageModelId: null,
     autoApprovalModelId: null,
     disabledProviders: [],
     customProviders: [],
     creditLimit: null,
+    autoRouter: defaultAutoRouter(),
     accounts,
     acpEnabled: true,
     customAcpAgents: [],
@@ -41,6 +44,10 @@ export function defaultSettings(): Settings {
     appContext: true,
     appContextShortcut: 'CommandOrControl+Shift+7',
     computerMode: 'background',
+    computerImageFormat: 'png',
+    browserChromeControl: true,
+    saveBrowserScreenshots: true,
+    showAcpOptions: false,
     sidebarWidth: 272,
     panelWidth: 560,
     collapsedProjects: []

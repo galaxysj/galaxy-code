@@ -259,7 +259,7 @@ function TurnFooter({ item, folded, changes, answer, root }: { item: TurnItem; f
   return (
     <div className="group/turn pb-2 pt-1">
       {changes.length > 0 && (
-        <div className="mb-2 overflow-hidden rounded-2xl border border-line bg-white px-3 py-2.5 text-[13px] text-fg">
+        <div className="mb-2 overflow-hidden rounded-2xl border border-line bg-elev px-3 py-2.5 text-[13px] text-fg">
           <div className="flex h-6 items-center justify-between gap-3">
             <span className="text-muted">{plural(changes.length, 'File')} Changed</span>
             <button type="button" onClick={() => useStore.getState().createPanelTab('review', root)} className="text-muted transition-colors hover:text-fg">Review</button>
