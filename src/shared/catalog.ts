@@ -1,5 +1,5 @@
 import { AcpAgents } from './acp-registry'
-import { AgentModel, AutoTiers, ImageModel, type AgentModelSpec, type Effort } from './models'
+import { AgentModel, brandFromId, AutoTiers, ImageModel, type AgentModelSpec, type Effort } from './models'
 import { ACP_ACCOUNTS, SUBSCRIPTION_ACCOUNT, SUBSCRIPTIONS, type AccountId, type AccountStatus, type AcpConfigOption, type AutoRouterSettings, type CustomModel, type ResolvedImageModel, type ResolvedModel, type SecretState, type Settings, type Subscription } from './types'
 
 const EFFORT_ORDER: Effort[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
@@ -113,7 +113,7 @@ function fromSpec(spec: AgentModelSpec, disabled: Set<string>, enabled: Set<stri
   return {
     key,
     name: spec.DisplayName,
-    brand: spec.Brand,
+    brand: spec.Brand ?? brandFromId(spec.ID),
     id: spec.ID,
     subscription: spec.Subscription,
     efforts,
@@ -151,6 +151,7 @@ function fromCustom(model: CustomModel, disabled: Set<string>): ResolvedModel {
 export const AUTO_MODEL: ResolvedModel = {
   key: modelKey('Default', 'openrouter/free'),
   name: 'Auto',
+  brand: 'Galaxy',
   id: 'openrouter/free',
   subscription: 'Default',
   efforts: [],
@@ -302,7 +303,7 @@ export function resolveModels(settings: Pick<Settings, 'customModels' | 'customP
     AUTO_MODEL,
     PREMIUM_MODEL,
     ...AUTO_TIER_MODELS,
-    ...AgentModel.map((spec) => fromSpec(spec, disabled, enabled)),
+    ...AgentModel.filter((spec) => !spec.Hidden).map((spec) => fromSpec(spec, disabled, enabled)),
     ...AcpAgents.map((agent) => fromAcpAgent(agent.DisplayName)),
     ...settings.customModels.filter((custom) => !ACP_ACCOUNTS.includes(SUBSCRIPTION_ACCOUNT[custom.subscription] ?? '')).map((custom) => fromCustom(custom, disabled)),
     ...settings.customProviders.filter((provider) => provider.enabled && provider.api !== 'decisions' && provider.api !== 'images').flatMap((provider) => provider.models.map((model) => fromCustom({ name: model, id: customModelId(provider.id, model), subscription: 'Default' }, disabled)))
@@ -371,3 +372,6 @@ export function normalizeEffort(model: ResolvedModel, effort: Effort | null): Ef
   return model.defaultEffort
 }
 
+
+/** Hosts Galaxy Code reaches for models, sign-in and updates; firewalls and proxies must allow them. */
+export const REQUIRED_DOMAINS = ['openrouter.ai', 'api.openai.com', 'chatgpt.com', 'auth.openai.com', 'api.anthropic.com', 'claude.ai', 'github.com', 'api.github.com', 'registry.npmjs.org']

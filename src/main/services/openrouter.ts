@@ -440,6 +440,8 @@ export async function streamChat(req: StreamRequest): Promise<StreamResult> {
   if (req.fast && (!direct || direct.id === 'openai')) {
     body.service_tier = req.ultrafast ? 'ultrafast' : 'priority'
     if (!direct) body.provider = { sort: 'throughput' }
+    // OpenRouter's :nitro variant routes to the fastest providers.
+    if (!direct && !tier && !String(body.model).startsWith('~') && !String(body.model).includes(':')) body.model = `${body.model}:nitro`
   }
 
   let res: Response | null = null

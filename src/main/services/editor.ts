@@ -90,7 +90,7 @@ const NONE: Completion = { text: '', offset: 0, next: null }
  * on OpenRouter's chat API: a "hole filler" prompt with worked examples, then the same clean-up steps
  * on the answer. Its answer cache is left out: the code around the cursor may have changed since.
  */
-const HOLE_FILLER = `You fill holes in code. You get a file with one hole marked {{FILL_HERE}}. Reply with the text that replaces the hole, inside <COMPLETION></COMPLETION>, with indentation that fits where it goes. Do not repeat code that is already before or after the hole. The completion must be correct and fit the surrounding code.
+const HOLE_FILLER = `You fill holes in code. You get a file with one hole marked {{FILL_HERE}}. Reply with the text that replaces the hole, inside <COMPLETION></COMPLETION>, with indentation that fits where it goes. Do not repeat code that is already before or after the hole. The completion must be correct and fit the surrounding code. Never write prose, questions or explanations: if nothing fits, reply <COMPLETION></COMPLETION>.
 
 ## EXAMPLE QUERY:
 
@@ -198,7 +198,9 @@ const ENGLISH_START = ['here is', "here's", 'the following', 'sure', 'certainly'
 function postprocess(raw: string, prefix: string, suffix: string, multiline: boolean, model: string): string {
   let text = raw
   const open = text.indexOf('<COMPLETION>')
-  if (open !== -1) text = text.slice(open + '<COMPLETION>'.length)
+  // No <COMPLETION> tag means the model talked instead of filling the hole (a refusal or a question): show nothing.
+  if (open === -1) return ''
+  text = text.slice(open + '<COMPLETION>'.length)
   const close = text.indexOf('</COMPLETION>')
   if (close !== -1) text = text.slice(0, close)
   text = text.replace(/<\/?COMPLETION>/g, '')
@@ -260,25 +262,9 @@ function postprocess(raw: string, prefix: string, suffix: string, multiline: boo
   return text.replace(/\s+$/, '')
 }
 
-/** Recent suggestions by cursor context, so backspacing and retyping, or returning to a spot, answers at once. */
-const completionCache = new Map<string, Completion>()
-const CACHE_SIZE = 50
-
-function cacheKey(model: string, request: CompletionRequest): string {
-  return `${model}\0${request.path}\0${request.prefix.slice(-1500)}\0${request.suffix.slice(0, 500)}`
-}
-
-/** Suggests text at the cursor. A newer request cancels the older one. */
+/** Suggests text at the cursor, fresh every time (no cache). A newer request cancels the older one. */
 export async function completeCode(request: CompletionRequest): Promise<Completion> {
-  const key = cacheKey(store.settings.completionModelId ?? '', request)
-  const cached = completionCache.get(key)
-  if (cached) return cached
-  const result = await completeUncached(request)
-  if (result.text) {
-    completionCache.set(key, result)
-    if (completionCache.size > CACHE_SIZE) completionCache.delete(completionCache.keys().next().value as string)
-  }
-  return result
+  return completeUncached(request)
 }
 
 async function completeUncached(request: CompletionRequest): Promise<Completion> {

@@ -1,8 +1,8 @@
 import { ChevronDown } from 'lucide-react'
-import { useCallback, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useContext, useRef, useState, type ReactNode } from 'react'
 import { availableSubscriptions } from '@shared/catalog'
 import { cn } from '../lib/utils'
-import { useActiveChat, useChatId, useRunConfig, useStore } from '../store'
+import { AgentScope, useActiveChat, useChatId, useRunConfig, useStore } from '../store'
 import { SUBSCRIPTION_LABELS } from './ModelPicker'
 import { SubscriptionIcon } from './SubscriptionIcon'
 import { MenuItem, MenuSeparator, Popover, Spinner } from './ui'
@@ -20,9 +20,12 @@ export function SubscriptionPicker({ plain = false }: { plain?: boolean }): Reac
   const pickSubscription = useStore((s) => s.pickSubscription)
   const chatId = useChatId()
   const refresh = useStore((s) => s.refreshAccounts)
-  const subscriptions = availableSubscriptions(settings, statuses)
+  const agentId = useContext(AgentScope)
+  const pickAgentSubscription = useStore((s) => s.pickAgentSubscription)
+  // A running subagent keeps its engine, so only the providers Galaxy Code runs itself are offered for it.
+  const subscriptions = availableSubscriptions(settings, statuses).filter((entry) => !agentId || entry === 'Default' || entry === 'Codex')
   // A chat can move to another harness between turns; the next turn hands it the conversation so far.
-  const busy = chat?.status === 'running' || chat?.status === 'awaiting'
+  const busy = !agentId && (chat?.status === 'running' || chat?.status === 'awaiting')
   const close = useCallback(() => setOpen(false), [])
   const label = subscription ? (SUBSCRIPTION_LABELS[subscription] ?? subscription) : 'Subscription'
 
@@ -64,7 +67,8 @@ export function SubscriptionPicker({ plain = false }: { plain?: boolean }): Reac
                   selected={entry === subscription}
                   disabled={!hasModels}
                   onClick={() => {
-                    pickSubscription(entry, chatId)
+                    if (agentId && chatId) pickAgentSubscription(chatId, agentId, entry)
+                    else pickSubscription(entry, chatId)
                     close()
                   }}
                 />

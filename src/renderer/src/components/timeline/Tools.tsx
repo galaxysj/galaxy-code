@@ -1,6 +1,7 @@
-import { artifactTitle, isScreenshotArtifact } from '@shared/artifacts'
+import { PLAN_ARTIFACT, artifactName, artifactTitle, isScreenshotArtifact } from '@shared/artifacts'
 import {
   FileOutput,
+  Layers,
   Bot,
   Brain,
   Camera,
@@ -21,7 +22,6 @@ import {
   ImageIcon,
   Lightbulb,
   ListTodo,
-  MessageCircle,
   MessageCircleQuestion,
   Monitor,
   PanelRight,
@@ -31,9 +31,28 @@ import {
   Hourglass,
   BellRing,
   SquareTerminal,
+  Terminal,
   Wrench
 } from 'lucide-react'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+
+/** Marks a fade viewport with data-overflow while its scrolling content is taller than the box, so short output gets no edge blur. */
+function fadeWhenOverflowing(wrapper: HTMLDivElement | null): (() => void) | void {
+  if (!wrapper) return
+  const check = (): void => {
+    const scroller = [wrapper, ...wrapper.querySelectorAll<HTMLElement>('*')].find((node) => node.scrollHeight > node.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(node).overflowY))
+    wrapper.toggleAttribute('data-overflow', !!scroller)
+  }
+  check()
+  const resize = new ResizeObserver(check)
+  resize.observe(wrapper)
+  const mutation = new MutationObserver(check)
+  mutation.observe(wrapper, { childList: true, subtree: true, characterData: true })
+  return () => {
+    resize.disconnect()
+    mutation.disconnect()
+  }
+}
 import { EXPLORE_KINDS, type AskQuestion, type FileDiff, type Item, type ReasoningItem, type TaskEntry, type ToolItem, type ToolKind } from '@shared/types'
 import { basename, cn, formatBytes, formatDuration, pageHost, plural, relativeTo } from '../../lib/utils'
 import { attemptedTitle, baseName, editFileStats, editStats, isNoChange, isTerminalRead, isToolOutputRead, liveArtifactTitle, readPath, thinkingTopic, toolActivityTitle } from '../../lib/toolActivity'
@@ -41,10 +60,11 @@ import { useStore } from '../../store'
 import { DiffStat, DiffView, LiveDiffStat } from '../DiffView'
 import { Markdown } from '../Markdown'
 import { FileIcon as FileTypeIcon } from '../ProjectFiles'
-import { Button, Spinner, TabFavicon } from '../ui'
+import { Button, TabFavicon } from '../ui'
 import hljs from 'highlight.js/lib/core'
 import bash from 'highlight.js/lib/languages/bash'
 import { openLink } from '../../lib/openLink'
+import { inputFields, resultFields, stepLines } from '../../lib/friendlyInput'
 
 hljs.registerLanguage('bash', bash)
 
@@ -112,6 +132,10 @@ interface RowProps {
   plain?: boolean
   /** Shown on hover, such as why a call failed. */
   hint?: string
+  /** The header of a Normal-density Edit or Terminal card, which keeps its icon and the card's own type. */
+  boxed?: boolean
+  /** A shorter card header, as edit cards have. */
+  thin?: boolean
 }
 
 /** One line of agent activity. Clicking it reveals the detail underneath. */
@@ -120,10 +144,13 @@ function leadWord(title: ReactNode): ReactNode {
   if (typeof title !== 'string') return title
   const space = title.indexOf(' ')
   if (space <= 0) return title
-  return <><span className="text-fg">{title.slice(0, space)}</span>{title.slice(space)}</>
+  // The verb keeps the row's color; what it acted on is fainter, as in "Explored package.json".
+  return <>{title.slice(0, space)}<span className="text-subtle">{title.slice(space)}</span></>
 }
 
-function Row({ icon, title, detail, trailing, live, open, onToggle, dim, plain, hint }: RowProps): ReactNode {
+/** Rows are text only, with no icon column, except the headers of boxed cards. */
+function Row({ icon, title, detail, trailing, live, open, onToggle, dim, plain, hint, boxed, thin }: RowProps): ReactNode {
+  if (boxed) return <BoxedRow icon={icon} title={title} detail={detail} trailing={trailing} live={live} open={open} onToggle={onToggle} dim={dim} plain={plain} hint={hint} thin={thin} />
   return (
     <span title={hint} className="contents">
     <button
@@ -132,21 +159,20 @@ function Row({ icon, title, detail, trailing, live, open, onToggle, dim, plain, 
       disabled={!onToggle}
       aria-expanded={onToggle ? open : undefined}
       className={cn(
-        'group/row flex h-7 w-full min-w-0 items-center gap-2 rounded-md text-left text-[13.8px] font-[450] transition-colors',
+        'group/row flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md text-left text-[15px] transition-colors',
         onToggle ? 'hover:text-fg' : 'cursor-default',
         dim ? 'text-subtle' : 'text-muted'
       )}
     >
-      <span className="flex w-4 shrink-0 justify-center">{live ? <Spinner size={13} /> : icon}</span>
       <span className={cn('min-w-0 shrink truncate', live && 'shimmer')}>{plain ? title : leadWord(title)}</span>
       {/* Right after the title, as on the Worked for line. */}
       {onToggle && (
         <ChevronRight
-          size={13}
-          className={cn('-ml-1 shrink-0 text-subtle opacity-0 transition-all group-hover/row:opacity-100', open && 'rotate-90 opacity-100')}
+          size={14}
+          className={cn('shrink-0 text-subtle opacity-0 transition-all group-hover/row:opacity-100', open && 'rotate-90 opacity-100')}
         />
       )}
-      {detail && <span className="min-w-0 flex-1 truncate font-mono text-[12.7px] text-subtle">{detail}</span>}
+      {detail && <span className="min-w-0 flex-1 truncate text-subtle">{detail}</span>}
       {!detail && <span className="flex-1" />}
       {trailing}
     </button>
@@ -154,11 +180,89 @@ function Row({ icon, title, detail, trailing, live, open, onToggle, dim, plain, 
   )
 }
 
-function Panel({ children, className }: { children: ReactNode; className?: string }): ReactNode {
-  return <div className={cn('mb-1.5 ml-6 overflow-hidden rounded-lg border border-line bg-inset', className)}>{children}</div>
+/** A card header row: an icon, the title, then what it ran or touched, faint. */
+function BoxedRow({ icon, title, detail, trailing, live, open, onToggle, dim, hint, thin }: Omit<RowProps, 'boxed'>): ReactNode {
+  // The header is a row with the toggle and the trailing controls side by side, so a stop button is not inside the toggle.
+  return (
+    <div title={hint} className={cn('group/row flex w-full min-w-0 items-center gap-2 pr-2 text-[15px] transition-colors', thin ? 'h-8' : 'h-10', dim ? 'text-subtle' : 'text-muted', onToggle && 'hover:bg-hover')}>
+      <button
+        type="button"
+        onClick={onToggle}
+        disabled={!onToggle}
+        aria-expanded={onToggle ? open : undefined}
+        className={cn('flex h-full min-w-0 flex-1 items-center gap-2 pl-3 text-left', !onToggle && 'cursor-default')}
+      >
+        {/* Hovering a card that opens swaps its icon for the chevron. */}
+        <span className="relative flex w-4 shrink-0 justify-center">
+          <span className={cn('flex', onToggle && 'group-hover/row:opacity-0', open && onToggle && 'opacity-0')}>{icon}</span>
+          {onToggle && <ChevronRight size={15} className={cn('absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-subtle opacity-0 transition-transform group-hover/row:opacity-100', open && 'rotate-90 opacity-100')} />}
+        </span>
+        <span className={cn('min-w-0 shrink truncate', live ? 'shimmer' : 'group-hover/row:text-fg')}>{title}</span>
+        {detail && <span className="min-w-0 shrink truncate text-subtle">{detail}</span>}
+        <span className="flex-1" />
+      </button>
+      {trailing}
+    </div>
+  )
 }
 
-function OutputBlock({ text, follow, maxHeight = 300, command, highlight }: { text: string; follow?: boolean; maxHeight?: number | 'none'; command?: string; highlight?: boolean }): ReactNode {
+/** A card's file icon: an artifact's own icon, else the file type's. */
+function CardFileIcon({ path, fallback: Fallback }: { path: string | undefined; fallback: typeof Wrench }): ReactNode {
+  const Artifact = path ? artifactIcon(path) : null
+  if (Artifact) return <Artifact size={13.5} className="text-subtle" />
+  return path ? <FileTypeIcon name={basename(path)} size={13} /> : <Fallback size={13.5} className="text-subtle" />
+}
+
+/** A card names the file alone, as "bottles.py"; only a deletion or a change still waiting says what it does. */
+function cardFileTitle(item: ToolItem, diff: FileDiff): string {
+  const name = diffTitle(diff) ?? basename(diff.path)
+  const waiting = item.status === 'awaiting' || item.status === 'denied'
+  if (diffTitle(diff)) return waiting ? `Update ${name}` : name
+  if (diff.deleted) return `${waiting ? 'Delete' : 'Deleted'} ${name}`
+  return waiting ? `${diff.created ? 'Create' : 'Edit'} ${name}` : name
+}
+
+function Panel({ children, className }: { children: ReactNode; className?: string }): ReactNode {
+  return <div className={cn('mb-1.5 overflow-hidden rounded-lg border border-line bg-inset', className)}>{children}</div>
+}
+
+/** Labeled lines in place of raw JSON, such as "Path  src/app.ts". */
+export function FieldList({ fields, className }: { fields: { label: string; value: string }[]; className?: string }): ReactNode {
+  if (!fields.length) return null
+  return (
+    <dl className={cn('selectable max-h-60 overflow-auto px-3 py-2 text-[13px]', className)}>
+      {fields.map((field, index) => (
+        <div key={`${field.label}:${index}`} className="flex min-w-0 gap-3 py-0.5">
+          <dt className="w-28 shrink-0 truncate text-subtle">{field.label}</dt>
+          <dd className="min-w-0 flex-1 whitespace-pre-wrap break-words text-muted">{field.value}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+/** What a Browser or Computer call did, one plain line per step. */
+export function StepList({ lines, className }: { lines: string[]; className?: string }): ReactNode {
+  if (!lines.length) return null
+  return (
+    <ol className={cn('selectable max-h-60 overflow-auto px-3 py-1.5 text-[13px] text-muted', className)}>
+      {lines.map((line, index) => (
+        <li key={index} className="flex min-w-0 items-baseline gap-2 py-0.5">
+          <span className="w-4 shrink-0 text-right tabular-nums text-subtle">{index + 1}</span>
+          <span className="min-w-0 flex-1 break-words">{line}</span>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+/** A tool's result: JSON as labeled lines, other text as it is. */
+function ResultBlock({ text, follow }: { text: string; follow?: boolean }): ReactNode {
+  const fields = useMemo(() => resultFields(text), [text])
+  return fields ? <FieldList fields={fields} /> : <OutputBlock text={text.slice(0, 12000)} follow={follow} />
+}
+
+function OutputBlock({ text, follow, maxHeight = 300, command, highlight, faint }: { text: string; follow?: boolean; maxHeight?: number | 'none'; command?: string; highlight?: boolean; faint?: boolean }): ReactNode {
   const ref = useRef<HTMLPreElement>(null)
   const html = useMemo(() => {
     if (!highlight) return null
@@ -178,7 +282,7 @@ function OutputBlock({ text, follow, maxHeight = 300, command, highlight }: { te
       'selectable whitespace-pre-wrap break-words px-3 py-2 font-mono text-[12.7px] leading-[1.55]',
       // Only a block with a height limit scrolls on its own; an unbounded one never holds the wheel, so the chat scrolls over it.
       maxHeight === 'none' ? 'overflow-visible' : 'overflow-auto overscroll-contain',
-      highlight ? 'text-fg' : 'text-muted'
+      highlight ? 'text-fg' : faint ? 'text-subtle' : 'text-muted'
     )} style={{ maxHeight }}>
       {html === null ? text : <code dangerouslySetInnerHTML={{ __html: html }} />}
     </pre>
@@ -257,7 +361,7 @@ function rollingSummary(summary: string): ReactNode {
   const space = summary.indexOf(' ')
   if (space <= 0) return <RollingText text={summary} />
   // The verb stays bold, as in every other row; it paints its own color through the row's shimmer.
-  return <><span className="text-fg [-webkit-text-fill-color:currentColor]">{summary.slice(0, space)}</span><RollingText text={summary.slice(space)} effect="blur" /></>
+  return <>{summary.slice(0, space)}<RollingText text={summary.slice(space)} effect="blur" /></>
 }
 
 /** The part of `next` that differs from `previous`, as the unchanged start, the changed middle and the unchanged end. */
@@ -385,9 +489,9 @@ function browsingTitle(verb: string, items: ToolItem[]): ReactNode {
   }
   const [url] = pages
   const label = pageTitle(items, url) || pageLabel(url)
-  if (!/^https?:/i.test(url)) return <><span className="text-fg">{verb}</span> {label}</>
+  if (!/^https?:/i.test(url)) return <>{verb} <span className="text-subtle">{label}</span></>
   // The row is a button, so the link is a span that keeps its click from toggling the row.
-  return <><span className="text-fg">{verb}</span> <span title={url} onClick={(event) => { event.stopPropagation(); void openLink(url, event) }} className="hover:text-fg hover:underline">{label}</span></>
+  return <>{verb} <span title={url} onClick={(event) => { event.stopPropagation(); void openLink(url, event) }} className="text-subtle hover:text-fg hover:underline">{label}</span></>
 }
 
 /** The app a Computer call works in: what it reached, or else the app its steps name, which is known from the start. */
@@ -448,21 +552,15 @@ function ExploreItemLine({ item }: { item: ToolItem }): ReactNode {
         disabled={!action}
         onClick={action}
         aria-expanded={expandable ? open : undefined}
-        className={cn('group/line flex h-7 w-full min-w-0 items-center gap-2 text-left text-[13.8px] font-[450] text-muted disabled:pointer-events-none', action && 'hover:text-fg')}
+        className={cn('group/line flex h-7 w-full min-w-0 items-center gap-1.5 text-left text-[15px] text-muted disabled:pointer-events-none', action && 'hover:text-fg')}
       >
-        <span className="flex w-4 shrink-0 justify-center">{isLive(item) ? <Spinner size={13} /> : <ToolIcon item={item} icon={Icon} />}</span>
         <span className={cn('min-w-0 truncate', isLive(item) && 'shimmer')}>{leadWord(readArtifact ? `${isLive(item) ? 'Reading' : 'Read'} ${readArtifact}` : item.tool === 'bash' && item.status !== 'error' ? `${isLive(item) ? 'Running' : 'Ran'} ${toolActivityTitle(item)}` : editing && diffs.length && !attemptedTitle(item) ? editedTitle(item, diffs) : toolActivityTitle(item))}</span>
         {editing && diffs.length > 0 && !isNoChange(item) && <DiffStat added={diffs[0].added} removed={diffs[0].removed} />}
-        {expandable && <ChevronRight size={13} className={cn('-ml-1 shrink-0 text-subtle opacity-0 transition-all group-hover/line:opacity-100', open && 'rotate-90 opacity-100')} />}
-        {/* A command shows only once its line is opened, at the top of the output. */}
-        {item.tool !== 'bash' && !readArtifact && !isTerminalRead(item) && !isToolOutputRead(item) && item.detail && (item.tool === 'browser' || item.detail !== basename(item.detail)) && <span className="min-w-0 flex-1 truncate font-mono text-[12.1px] text-subtle">{item.detail}</span>}
-        {/* A command left running in the background says so, in the same faint text as its full card. */}
-        {item.tool === 'bash' && item.meta?.background && <span className="shrink-0 text-[12.1px] text-subtle">background</span>}
-        {item.meta?.matches !== undefined && item.tool !== 'read' && <span className="shrink-0 text-[12.1px] text-subtle">{plural(item.meta.matches, 'match', 'matches')}</span>}
+        {expandable && <ChevronRight size={14} className={cn('shrink-0 text-subtle opacity-0 transition-all group-hover/line:opacity-100', open && 'rotate-90 opacity-100')} />}
         <StatusMark item={item} />
       </button>}
       {(open || preview) && expandable && (
-        <div className={cn('activity-output-surface activity-reveal mb-1.5 ml-6 overflow-hidden rounded-lg border border-line', preview && 'max-h-[78px] overflow-y-auto overscroll-contain')}>
+        <div className={cn('activity-output-surface activity-reveal mb-1.5 overflow-hidden rounded-lg border border-line', preview && 'max-h-[78px] overflow-y-auto overscroll-contain')}>
           {item.tool === 'bash'
             ? <>
               {(item.output || command) && <OutputBlock text={item.output ?? ''} command={command} highlight maxHeight="none" />}
@@ -472,7 +570,7 @@ function ExploreItemLine({ item }: { item: ToolItem }): ReactNode {
         </div>
       )}
       {open && results && (
-        <div className="mb-1 ml-3 space-y-1">
+        <div className="mb-1 space-y-1">
           {results.slice(0, 8).map((result) => (
             <button key={result.url} type="button" onClick={(event) => void openLink(result.url, event)} className="block w-full text-left hover:text-fg">
               <div className="truncate text-[13.2px] text-muted">{result.title}</div>
@@ -494,20 +592,19 @@ export const ExploreGroup = memo(function ExploreGroup({ items, disclosureKey, a
   const thoughtDuration = items.reduce((total, item) => total + (item.kind === 'reasoning' && item.endedAt ? Math.max(0, item.endedAt - item.ts) : 0), 0)
   const thoughtTime = formatDuration(thoughtDuration)
   const latestItemId = items[items.length - 1].id
-  // Preserve collapse within this group across remounts; new groups start fresh.
-  const collapseKey = `${disclosureKey}:${computer ? 'computer' : browsing ? 'browse' : 'explore'}`
-  const collapsed = useStore((s) => s.activityCollapsed[collapseKey] ?? false)
-  const setCollapsed = useStore((s) => s.setActivityCollapsed)
+  // Two states, kept across remounts: closed and opened. Running, closed shows the work in a fixed scrolling box (with Expand tool calls
+  // on) and opened shows it in full height. Done, closed hides it and opened shows it in full height.
+  const fullKey = `${disclosureKey}:${computer ? 'computer' : browsing ? 'browse' : 'explore'}:full`
+  const full = useStore((s) => s.activityCollapsed[fullKey] ?? false)
+  const setActivity = useStore((s) => s.setActivityCollapsed)
   const expand = useStore((s) => s.settings.expandToolCalls !== false)
-  const [disclosed, toggleDisclosure] = useDisclosure(live && expand, expand ? `${live ? 'running' : 'complete'}:${latestItemId}` : 'manual')
-  const open = !collapsed && disclosed
-  // Content mounts on first open and stays, so closing can animate.
-  const [shown, setShown] = useState(open)
-  useEffect(() => { if (open) setShown(true) }, [open])
-  const toggle = (): void => {
-    setCollapsed(collapseKey, open)
-    if (!open && !disclosed) toggleDisclosure()
-  }
+  const open = full
+  const fixedBox = live && expand && !full
+  const visible = full || fixedBox
+  // Content mounts on first show and stays, so hiding can animate.
+  const [shown, setShown] = useState(visible)
+  useEffect(() => { if (visible) setShown(true) }, [visible])
+  const toggle = (): void => setActivity(fullKey, !full)
   const appTool = tools.find((tool) => tool.meta?.appIcon)
   const title = computer
     ? `${live ? 'Using' : 'Used'} ${tools.map(computerApp).find(Boolean) ?? 'Computer'}`
@@ -520,10 +617,10 @@ export const ExploreGroup = memo(function ExploreGroup({ items, disclosureKey, a
   const following = useRef({ itemId: latestItemId, enabled: true })
   useLayoutEffect(() => {
     if (following.current.itemId !== latestItemId) following.current = { itemId: latestItemId, enabled: true }
-    if (open && following.current.enabled && activity.current) {
+    if (visible && following.current.enabled && activity.current) {
       activity.current.scrollTop = activity.current.scrollHeight
     }
-  }, [items, latestItemId, open])
+  }, [items, latestItemId, visible])
   const failed = tools.length === 1 && tools[0].status === 'error'
   // Compact folds edits and commands in too, so the icon follows the group's latest action: edit, terminal or search.
   const compact = useStore((s) => s.settings.toolDensity === 'compact')
@@ -540,12 +637,12 @@ export const ExploreGroup = memo(function ExploreGroup({ items, disclosureKey, a
         onToggle={toggle}
         trailing={failed ? <StatusMark item={tools[0]} /> : null}
       />
-      {(open || shown) && (
-        <div className="fold" data-open={open && shown} inert={!open}>
-        <div className={cn('relative mb-1.5 min-h-0 overflow-hidden', live && 'explore-viewport')}>
+      {(visible || shown) && (
+        <div className="fold" data-open={visible && shown} inert={!visible}>
+        <div ref={fadeWhenOverflowing} className={cn('relative mb-1.5 min-h-0 overflow-hidden', fixedBox && 'explore-viewport')}>
           <div
             ref={activity}
-            className={cn('py-1', live && 'max-h-48 overflow-y-auto')}
+            className={cn('py-1', fixedBox && 'max-h-48 overflow-y-auto')}
             onScroll={(event) => {
               const target = event.currentTarget
               following.current = { itemId: latestItemId, enabled: target.scrollHeight - target.scrollTop - target.clientHeight < 24 }
@@ -553,7 +650,7 @@ export const ExploreGroup = memo(function ExploreGroup({ items, disclosureKey, a
           >
             {items.map((item) => item.kind === 'reasoning'
               ? !item.text.trim() ? null
-                : thinkingOnly ? <Markdown key={item.id} text={item.text} className="py-1 text-[13.8px]! text-muted" />
+                : thinkingOnly ? <Markdown key={item.id} text={item.text} className="py-1 text-[15px]! text-subtle" />
                 : <ThinkingLine key={item.id} item={item} exploring={live} />
               : (browsing || computer) && ctx ? <ToolBlock key={item.id} item={item} ctx={ctx} /> : <ExploreLine key={item.id} item={item} />)}
           </div>
@@ -575,12 +672,37 @@ function ThinkingLine({ item, exploring }: { item: ReasoningItem; exploring: boo
   return (
     <div>
       <Row icon={<Lightbulb size={13.5} className="text-subtle" />} title={title} live={live} open={open} onToggle={() => setManual(!open)} />
-      {open && <Markdown text={item.text} className="py-1 pl-6 text-[13.8px]! text-muted" />}
+      {open && <Markdown text={item.text} className="py-1 text-[15px]! text-subtle" />}
     </div>
   )
 }
 
 // Individual tools
+
+/** Whether a background command is still running, checked until it exits. */
+function useShellRunning(chatId: string, shellId: string | undefined): boolean {
+  const [running, setRunning] = useState(!!shellId)
+  useEffect(() => {
+    if (!shellId) { setRunning(false); return }
+    let alive = true
+    const check = (): void => {
+      void window.galaxy.files.shells(chatId).then((shells) => {
+        if (!alive) return
+        const shell = shells.find((entry) => entry.id === shellId)
+        const still = !!shell && !shell.exited
+        setRunning(still)
+        if (!still) clearInterval(timer)
+      }).catch(() => {})
+    }
+    const timer = setInterval(check, 1500)
+    check()
+    return () => {
+      alive = false
+      clearInterval(timer)
+    }
+  }, [chatId, shellId])
+  return running
+}
 
 /** Follows a background command's log file while it is shown. */
 function useBackgroundLog(path: string | undefined, shown: boolean): string | null {
@@ -606,35 +728,67 @@ function useBackgroundLog(path: string | undefined, shown: boolean): string | nu
   return text
 }
 
-function BashTool({ item }: { item: ToolItem; ctx: TimelineContext }): ReactNode {
+/** The programs a command line runs, as the card header names them: "ls, head". */
+export function commandPrograms(command: string): string {
+  const programs: string[] = []
+  for (const part of command.split(/&&|\|\||[|;\n]/)) {
+    // Skip leading variable assignments such as FOO=1.
+    const words = part.trim().split(/\s+/).filter(Boolean)
+    const program = words.find((word) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word))
+    const name = program?.replace(/^["']|["']$/g, '').split('/').pop()
+    if (name && /^[\w.+-]+$/.test(name) && !programs.includes(name)) programs.push(name)
+  }
+  return programs.slice(0, 4).join(', ')
+}
+
+function BashTool({ item, ctx }: { item: ToolItem; ctx: TimelineContext }): ReactNode {
   const input = item.input as { command?: string } | null
   const command = item.meta?.command ?? input?.command ?? item.detail ?? ''
   const mode = useStore((s) => s.settings.terminalOutput)
   const foreground = item.status === 'running' && !item.meta?.background && !!command
   const [open, toggle] = useDisclosure(false, foreground ? 'running' : 'complete', false, true)
   // A collapsed preview: the running command, or every command in preview mode.
-  const backgroundLog = useBackgroundLog(item.meta?.log ?? (item.meta?.background ? item.output?.match(/Output is being written to (\S+\.log)/)?.[1] : undefined), open || mode === 'preview')
+  const backgroundLog = useBackgroundLog(item.meta?.log ?? (item.meta?.background ? item.output?.match(/Output is being written to (\S+\.log)/)?.[1] : undefined), open || mode !== 'collapsed')
   const output = backgroundLog ?? item.output
-  const preview = !open && (mode === 'preview' ? !!output || foreground : mode === 'foreground' && foreground)
+  // The call returns once a background command starts, so the card asks the shell whether it still runs.
+  const background = !!item.meta?.background
+  const shellId = background ? item.meta?.shellId ?? item.output?.match(/background as (shell-\d+)/)?.[1] : undefined
+  const shellRunning = useShellRunning(ctx.chatId, shellId)
+  const stoppable = item.status === 'running' || (background && shellRunning)
+  // The card keeps the end of its output in view, faded, unless output is set to stay collapsed.
+  // A command that has printed nothing yet stays a header alone, with no placeholder.
+  const preview = !open && mode !== 'collapsed' && !!output
   const exit = item.meta?.exitCode
   const rawTitle = item.title.replace(/…$/, '').trim()
   const title = attemptedTitle(item) ?? (command && rawTitle && (command.startsWith(rawTitle) || rawTitle.includes(command)) ? 'Terminal command' : item.title)
   return (
-    <div className="my-1.5 overflow-hidden rounded-xl border border-line-strong bg-elev">
-      <div className="px-3 py-1">
+    <div className="tool-card my-2 overflow-hidden rounded-xl border border-line">
+      <div>
       <Row
+        boxed
         plain
-        icon={<SquareTerminal size={13.5} className="text-subtle" />}
+        icon={<Terminal size={14} className="text-subtle" />}
         title={title}
+        detail={commandPrograms(command) || undefined}
         hint={failureReason(item)}
         live={isLive(item)}
         open={open}
         onToggle={toggle}
         trailing={
           <>
-            {item.meta?.background && <span className="shrink-0 text-[12.1px] text-subtle">background</span>}
+            {background && (
+              <span title={shellRunning ? 'Running in the background' : 'Ran in the background'} aria-label={shellRunning ? 'Running in the background' : 'Ran in the background'} className="flex shrink-0 text-subtle">
+                <Layers size={13} />
+              </span>
+            )}
             {(item.status === 'done' || item.status === 'error') && typeof exit === 'number' && exit !== 0 && <span className="shrink-0 font-mono text-[12.1px] text-danger">exit {exit}</span>}
             <StatusMark item={item} />
+            {/* A running command, in the background too, can be stopped on its own, without stopping the agent. */}
+            {stoppable && (
+              <button type="button" onClick={() => void window.galaxy.files.stopShells(ctx.chatId, item.id)} title="Stop command" aria-label="Stop command" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-fg text-bg transition-opacity hover:opacity-80">
+                <span className="h-2 w-2 rounded-[2px] bg-current" />
+              </button>
+            )}
           </>
         }
       />
@@ -642,8 +796,8 @@ function BashTool({ item }: { item: ToolItem; ctx: TimelineContext }): ReactNode
       {(open || preview) && (
         <div className="activity-output-surface activity-reveal border-t border-line">
           {preview ? (
-            <div className="explore-viewport relative">
-              {output ? <OutputBlock text={output} follow maxHeight={78} /> : <div className="shimmer px-3 py-3 text-[12.7px] text-muted">Running command…</div>}
+            <div ref={fadeWhenOverflowing} className="explore-viewport relative text-subtle">
+              {output ? <OutputBlock text={output} follow maxHeight={96} faint /> : <div className="shimmer px-3 py-3 text-[12.7px] text-muted">Running command…</div>}
             </div>
           ) : output || command ? (
             <div>
@@ -682,6 +836,22 @@ function allArtifacts(diffs: FileDiff[] | undefined): boolean {
   return !!diffs && diffs.length > 1 && diffs.every((diff) => artifactTitle(diff.path))
 }
 
+const isPlanPath = (path: string): boolean => artifactName(path)?.toLowerCase() === PLAN_ARTIFACT
+
+/** The plan the agent wrote or revised, at the end of its turn: its name under "Created Plan" or "Updated Plan". Click opens it in the side panel. */
+function PlanCard({ path, name, label }: { path: string; name: string; label: string }): ReactNode {
+  const openFile = useStore((s) => s.openFile)
+  return (
+    <button type="button" onClick={() => openFile(path)} className="plan-card group/plan my-2 flex w-full items-center gap-3 rounded-2xl border border-line bg-white px-5 py-3 text-left transition-colors hover:bg-[color-mix(in_srgb,var(--bg-hover)_50%,white)]">
+      <span className="min-w-0 flex-1">
+        <span className="block text-[12.5px] text-muted">{label}</span>
+        <span className="mt-0.5 block truncate text-[15px] text-fg">{name}</span>
+      </span>
+      <ChevronRight size={16} className="shrink-0 text-subtle transition-transform group-hover/plan:translate-x-0.5" />
+    </button>
+  )
+}
+
 /** A finished edit says what it did: Created, Deleted or Edited, then the file or the file count. */
 function editedTitle(item: ToolItem, diffs: FileDiff[]): string {
   if (!diffs.length) return item.title
@@ -701,33 +871,25 @@ function FileEditCard({ item, diff, ctx }: { item: ToolItem; diff: FileDiff; ctx
   const homeDir = useStore((s) => s.homeDir)
   const outputMode = useStore((s) => s.settings.terminalOutput)
   const [open, toggle] = useDisclosure(false, `${outputMode}:complete`)
-  const Icon = artifactIcon(diff.path) ?? KIND_ICON[item.tool]
-  const preview = !open && outputMode === 'preview'
-  // Before approval, or after it was declined, nothing happened, so the card names what it would do.
-  const awaiting = item.status === 'awaiting' || item.status === 'denied'
-  const artifact = diffTitle(diff)
-  const verb = artifact ? (awaiting ? 'Update' : 'Updated') : diff.created ? (awaiting ? 'Create' : 'Created') : diff.deleted ? (awaiting ? 'Delete' : 'Deleted') : awaiting ? 'Edit' : 'Edited'
+  const preview = !open && outputMode !== 'collapsed' && !diffTitle(diff)
   const where = relativeTo(ctx.root, diff.path, homeDir)
   return (
-    <div className="my-1.5 overflow-hidden rounded-xl border border-line-strong bg-elev">
-      <div className="px-3 py-1">
+    <div className="tool-card my-2 overflow-hidden rounded-xl border border-line">
+      <div title={where}>
         <Row
-          icon={<Icon size={13.5} className="text-subtle" />}
-          title={`${verb} ${artifact ?? basename(diff.path)}`}
-          detail={!artifact && where !== basename(diff.path) ? where : undefined}
+          boxed
+          thin
+          icon={<CardFileIcon path={diff.path} fallback={KIND_ICON[item.tool]} />}
+          title={cardFileTitle(item, diff)}
+          detail={<DiffStat added={diff.added} removed={diff.removed} />}
           open={open}
           onToggle={toggle}
-          trailing={
-            <>
-              <DiffStat added={diff.added} removed={diff.removed} />
-              <StatusMark item={item} />
-            </>
-          }
+          trailing={<StatusMark item={item} />}
         />
       </div>
       {(open || preview) && (
-        <div className={cn('activity-output-surface activity-reveal relative border-t border-line', preview && 'explore-viewport')}>
-          <div className={cn('py-2', preview && 'max-h-[78px] overflow-auto overscroll-contain')}>
+        <div ref={fadeWhenOverflowing} className={cn('activity-output-surface activity-reveal relative border-t border-line', preview && 'explore-viewport')}>
+          <div className={cn(!preview && 'py-2', preview && 'max-h-[96px] overflow-auto overscroll-contain')}>
             <DiffView diff={diff} maxHeight={null} monochrome={false} />
           </div>
         </div>
@@ -737,16 +899,14 @@ function FileEditCard({ item, diff, ctx }: { item: ToolItem; diff: FileDiff; ctx
 }
 
 /** An edit being written: one line per file, each with its own +n -n that moves as the lines arrive. */
-function LiveEditLines({ item, icon }: { item: ToolItem; icon: ReactNode }): ReactNode {
+function LiveEditLines({ item }: { item: ToolItem; icon?: ReactNode }): ReactNode {
   const files = editFileStats(item)
   const verb = item.tool === 'create' ? 'Creating' : 'Editing'
   const lines = files.length ? files : [null]
   return (
     <>
       {lines.map((file, index) => (
-        <div key={file?.path ?? index} className="flex h-7 min-w-0 items-center gap-2 text-[13.8px] font-[450] text-muted" title={file && !artifactTitle(file.path) ? file.path : undefined}>
-          {/* Every file being written spins, not only the first. */}
-          <span className="flex w-4 shrink-0 justify-center">{file || index === 0 ? <Spinner size={13} /> : icon}</span>
+        <div key={file?.path ?? index} className="flex h-7 min-w-0 items-center gap-1.5 text-[15px] text-muted" title={file && !artifactTitle(file.path) ? file.path : undefined}>
           <span className="shimmer min-w-0 truncate">{leadWord(file ? `${verb} ${liveArtifactTitle(file) ?? baseName(file.path)}` : verb)}</span>
           {file && <LiveDiffStat added={file.added} removed={file.removed} live />}
         </div>
@@ -779,7 +939,7 @@ function EditTool({ item, ctx }: { item: ToolItem; ctx: TimelineContext }): Reac
   }, [item.input, item.output, item.status, diffs.length])
   // Artifact edits stay closed: the artifact opens in its own tab.
   const artifactEdit = diffs.length > 0 ? diffs.every((diff) => artifactTitle(diff.path)) : typeof (item.input as { patch?: unknown } | null)?.patch === 'string' && /\*\*\* (?:Add|Update) File: .*[/\\]\.galaxy[/\\]/.test((item.input as { patch: string }).patch)
-  const preview = !open && !artifactEdit && (diffs.length > 0 || inputPreview !== null || live) && (outputMode === 'preview' || outputMode === 'foreground' && live)
+  const preview = !open && !artifactEdit && (diffs.length > 0 || inputPreview !== null || live) && outputMode !== 'collapsed'
   useLayoutEffect(() => {
     if (live && preview && followPatch.current && patchViewport.current) patchViewport.current.scrollTop = patchViewport.current.scrollHeight
   }, [diffs, inputPreview, live, preview])
@@ -794,28 +954,25 @@ function EditTool({ item, ctx }: { item: ToolItem; ctx: TimelineContext }): Reac
   }
 
   return (
-    <div className="my-1.5 overflow-hidden rounded-xl border border-line-strong bg-elev">
-      <div className="px-3 py-1">
+    <div className="tool-card my-2 overflow-hidden rounded-xl border border-line">
+      <div>
       <Row
-        icon={<Icon size={13.5} className="text-subtle" />}
-        title={attemptedTitle(item) ?? (live ? (writingFile ? liveArtifactTitle(writingFile) ?? basename(writingFile.path) : 'Preparing changes…') : editedTitle(item, diffs))}
+        boxed
+        thin
+        icon={diffs.length === 1 || writingFile ? <CardFileIcon path={writingFile?.path ?? diffs[0].path} fallback={Icon} /> : <Icon size={13.5} className="text-subtle" />}
+        title={attemptedTitle(item) ?? (live ? (writingFile ? liveArtifactTitle(writingFile) ?? basename(writingFile.path) : 'Preparing changes…') : diffs.length === 1 ? cardFileTitle(item, diffs[0]) : editedTitle(item, diffs))}
         plain={live}
-        hint={failureReason(item)}
-        detail={live || artifactsIcon(diffs.map((diff) => diff.path)) ? undefined : item.tool === 'memory' ? item.detail : item.detail && item.detail !== basename(item.detail) && !/[/\\]\.galaxy[/\\]/.test(item.detail) ? item.detail : undefined}
+        hint={failureReason(item) ?? (diffs.length === 1 ? relativeTo(ctx.root, diffs[0].path, homeDir) : undefined)}
+        detail={!live && !isNoChange(item) && diffs.length > 0 ? <DiffStat added={added} removed={removed} /> : undefined}
         live={live}
         open={open}
         onToggle={live || isNoChange(item) ? undefined : toggle}
-        trailing={
-          <>
-            {!live && !isNoChange(item) && <DiffStat added={added} removed={removed} />}
-            <StatusMark item={item} />
-          </>
-        }
+        trailing={<StatusMark item={item} />}
       />
       </div>
       {(open || preview) && (
-        <div className={cn('activity-output-surface activity-reveal relative border-t border-line', preview && 'explore-viewport')}>
-          <div ref={patchViewport} className={cn('py-2', preview && 'max-h-[78px] overflow-auto overscroll-contain')} onScroll={(event) => {
+        <div ref={fadeWhenOverflowing} className={cn('activity-output-surface activity-reveal relative border-t border-line', preview && 'explore-viewport')}>
+          <div ref={patchViewport} className={cn(!preview && 'py-2', preview && 'max-h-[96px] overflow-auto overscroll-contain')} onScroll={(event) => {
             const target = event.currentTarget
             followPatch.current = target.scrollHeight - target.scrollTop - target.clientHeight < 24
           }}>
@@ -871,20 +1028,15 @@ function FileThumb({ path, className, fitImage = false }: { path: string; classN
 
 function McpTool({ item }: { item: ToolItem }): ReactNode {
   const [open, toggle] = useDisclosure(false)
-  const input = useMemo(() => JSON.stringify(item.input ?? {}, null, 2), [item.input])
+  const fields = useMemo(() => inputFields(item.input), [item.input])
   const images = item.meta?.images ?? []
   return (
     <div>
       <Row icon={<Plug size={13.5} className="text-subtle" />} title={toolActivityTitle(item)} live={isLive(item)} open={open} onToggle={toggle} trailing={<StatusMark item={item} />} plain />
       {open && (
         <Panel className="activity-reveal">
-          <div className="border-b border-line px-3 py-2">
-            <div className="text-[11px] font-medium text-subtle">Call</div>
-            <div className="selectable mt-1 break-all font-mono text-[12px] text-muted">{item.name}</div>
-          </div>
-          <OutputBlock text={input} maxHeight={240} />
-          <div className="border-t border-line px-3 py-2 text-[11px] font-medium text-subtle">Result</div>
-          {item.output ? <OutputBlock text={item.output} follow={isLive(item)} /> : (
+          {fields.length > 0 && <FieldList fields={fields} className="border-b border-line" />}
+          {item.output ? <ResultBlock text={item.output} follow={isLive(item)} /> : (
             <div className="px-3 pb-3 text-[12px] text-muted">{isLive(item) ? 'Waiting for result…' : item.status === 'denied' ? 'Call denied.' : 'No result returned.'}</div>
           )}
           {item.error && <div className="selectable border-t border-line px-3 py-2 text-[12px] text-danger">{item.error}</div>}
@@ -903,12 +1055,12 @@ function GenericTool({ item }: { item: ToolItem; ctx: TimelineContext }): ReactN
   const awaiting = item.status === 'awaiting'
   const [open, toggle] = useDisclosure(awaiting)
   const images = item.meta?.images ?? []
-  const input = useMemo(() => {
-    const value = item.input
-    if (!value || typeof value !== 'object' || Object.keys(value).length === 0) return ''
-    return JSON.stringify(value, null, 2)
-  }, [item.input])
-  const expandable = !!input || !!item.output || awaiting || !!item.error
+  // Browser and Computer calls show what they did step by step; their raw page text and coordinates stay out of view.
+  const acting = item.tool === 'browser' || item.tool === 'computer'
+  const steps = useMemo(() => (acting ? stepLines(item) : []), [acting, item])
+  const fields = useMemo(() => (acting || !(item.tool === 'mcp' || item.tool === 'other' || awaiting) ? [] : inputFields(item.input)), [acting, awaiting, item.tool, item.input])
+  const showOutput = !acting && !!item.output
+  const expandable = steps.length > 0 || fields.length > 0 || showOutput || awaiting || !!item.error
   return (
     <div>
       <Row
@@ -922,7 +1074,7 @@ function GenericTool({ item }: { item: ToolItem; ctx: TimelineContext }): ReactN
         trailing={<StatusMark item={item} />}
       />
       {images.length > 0 && item.status === 'done' && (
-        <div className="mb-2 ml-6 flex flex-wrap gap-2">
+        <div className="mb-2 flex flex-wrap gap-2">
           {images.map((path) => (
             <FileThumb key={path} path={path} fitImage={item.tool === 'image'} className={item.tool === 'image' ? undefined : 'h-28 w-44'} />
           ))}
@@ -930,13 +1082,14 @@ function GenericTool({ item }: { item: ToolItem; ctx: TimelineContext }): ReactN
       )}
       {open && (
         <Panel>
-          {input && (item.tool === 'mcp' || item.tool === 'other' || item.tool === 'browser' || item.tool === 'computer' || awaiting) && <OutputBlock text={input} maxHeight={180} />}
-          {item.output && (
-            <div className={cn(input && (item.tool === 'mcp' || item.tool === 'other' || item.tool === 'browser' || item.tool === 'computer' || awaiting) && 'border-t border-line')}>
-              <OutputBlock text={item.output.slice(0, 12000)} />
+          <StepList lines={steps} />
+          <FieldList fields={fields} />
+          {showOutput && (
+            <div className={cn(fields.length > 0 && 'border-t border-line')}>
+              <ResultBlock text={item.output!} />
             </div>
           )}
-          {item.status === 'error' && item.error && !item.output && <div className="px-3 py-2 text-[13.2px] text-danger">{item.error}</div>}
+          {item.status === 'error' && item.error && (acting || !item.output) && <div className={cn('px-3 py-2 text-[13.2px] text-danger', steps.length > 0 && 'border-t border-line')}>{item.error}</div>}
         </Panel>
       )}
     </div>
@@ -1138,6 +1291,7 @@ function AskTool({ item, ctx }: { item: ToolItem; ctx: TimelineContext }): React
 export function PresentTool({ item }: { item: ToolItem }): ReactNode {
   const openFile = useStore((s) => s.openFile)
   const files = item.meta?.files ?? []
+  if (item.status === 'done' && files.length === 1 && isPlanPath(files[0].path)) return <PlanCard path={files[0].path} name={files[0].name} label={item.title === 'Plan' ? 'Created Plan' : item.title} />
   if (item.status !== 'done' || files.length === 0) {
     return <Row icon={item.title === 'Plan' ? <FileText size={13.5} className="text-subtle" /> : <FileIcon size={13.5} className="text-subtle" />} title={item.title} live={isLive(item)} trailing={<StatusMark item={item} />} />
   }
@@ -1185,21 +1339,33 @@ function AgentTool({ item, ctx }: { item: ToolItem; ctx: TimelineContext }): Rea
   const steps = children.filter((c) => c.kind === 'tool').length
   const agentType = item.meta?.agentType === 'general' ? undefined : item.meta?.agentType
 
+  const stopped = item.meta?.stopped === true
   return (
-    <div className={cn('my-1.5 overflow-hidden rounded-xl border bg-elev', item.status === 'error' ? 'border-danger/30' : 'border-line-strong')}>
-      <button type="button" onClick={() => openAgent(ctx.chatId, item.id, item.title, ctx.root)} className="group/agent flex w-full items-center gap-2.5 px-3 py-2 text-left hover:bg-hover">
+    // A bullet item: the task in the text color with its agent type faint beside it, and its state on the line below. While it runs, a square button on the right stops it.
+    <div className="group/agent relative flex w-full min-w-0 items-start">
+      <button type="button" onClick={() => openAgent(ctx.chatId, item.id, item.title, ctx.root)} title="Open the subagent" className={cn('flex w-full min-w-0 items-start gap-3 py-1 pl-0.5 text-left text-[15px] leading-[1.75]', live && 'pr-9')}>
+        <span className="flex h-[1.75em] w-2 shrink-0 items-center justify-center"><span className="h-[5px] w-[5px] rounded-full bg-line-strong" /></span>
         <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-2">
-            <span className={cn('truncate text-[13.8px] font-medium text-fg', live && 'shimmer')}>{item.title}</span>
-            {agentType && <span className="shrink-0 rounded-full bg-line-strong px-2 py-px text-[11.5px] capitalize leading-[16px] text-muted">{agentType}</span>}
+          <span className="flex min-w-0 items-baseline gap-2">
+            <span className="truncate text-fg">{item.title}</span>
+            {agentType && <span className="shrink-0 capitalize text-subtle">{agentType}</span>}
           </span>
-          <span className={cn('block truncate text-[12.7px]', live ? 'shimmer' : 'text-subtle')}>
-            {live ? latest : item.status === 'error' ? (item.error ?? 'Failed') : `${plural(steps, 'step')}${item.endedAt ? ` · ${formatDuration(item.endedAt - item.ts)}` : ''}`}
+          <span className={cn('block truncate', live ? 'shimmer' : item.status === 'error' && !stopped ? 'text-danger' : 'text-muted')}>
+            {live ? latest : stopped ? 'Stopped' : item.status === 'error' ? (item.error ?? 'Failed') : item.status === 'denied' ? 'Stopped' : `${plural(steps, 'step')}${item.endedAt ? ` · ${formatDuration(item.endedAt - item.ts)}` : ''}`}
           </span>
         </span>
-        <PanelRight size={13} className="shrink-0 text-subtle" />
       </button>
+      {live && <StopAgentButton chatId={ctx.chatId} agentId={item.id} className="absolute right-0 top-1.5" />}
     </div>
+  )
+}
+
+/** The square Stop button of a subagent. It ends that subagent and the ones it started; the others keep going. */
+export function StopAgentButton({ chatId, agentId, className }: { chatId: string; agentId: string; className?: string }): ReactNode {
+  return (
+    <button type="button" onClick={(event) => { event.stopPropagation(); void window.galaxy.chats.stopAgent(chatId, agentId) }} title="Stop subagent" aria-label="Stop subagent" className={cn('flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-fg text-bg transition-opacity hover:opacity-80', className)}>
+      <span className="h-2 w-2 rounded-[2px] bg-current" />
+    </button>
   )
 }
 
@@ -1258,8 +1424,7 @@ export const ToolBlock = memo(function ToolBlock({ item, ctx }: { item: ToolItem
     const recipient = ctx.agentNames.get(to) ?? item.meta?.recipientName
     const name = recipient && recipient !== to ? recipient : to === 'main' ? 'Main' : ctx.agentNames.get(to) ?? 'Subagent'
     return (
-      <div className="flex h-7 min-w-0 items-center gap-2 text-[13.8px] text-muted">
-        <span className="flex w-4 shrink-0 justify-center"><MessageCircle size={13} /></span>
+      <div className="flex h-7 min-w-0 items-center gap-1.5 text-[15px] text-muted">
         <span className={cn('truncate', isLive(item) && 'shimmer')}>{toolActivityTitle({ ...item, title: `Messaged to ${name}` })}</span>
         <StatusMark item={item} />
       </div>
@@ -1289,3 +1454,11 @@ export const ToolBlock = memo(function ToolBlock({ item, ctx }: { item: ToolItem
       return <GenericTool item={item} ctx={ctx} />
   }
 })
+
+/** The icon a tool shows in the timeline, for cards outside it such as the approval prompt. */
+export function ToolKindIcon({ item }: { item: ToolItem }): ReactNode {
+  if (item.tool === 'bash') return <SquareTerminal size={15} className="shrink-0 text-subtle" />
+  const path = item.meta?.diffs?.[0]?.path ?? (item.input as { path?: string; file_path?: string } | null)?.path ?? (item.input as { file_path?: string } | null)?.file_path
+  if ((item.tool === 'edit' || item.tool === 'create' || item.tool === 'read') && path) return <CardFileIcon path={path} fallback={KIND_ICON[item.tool]} />
+  return <ToolIcon item={item} icon={KIND_ICON[item.tool] ?? Wrench} />
+}

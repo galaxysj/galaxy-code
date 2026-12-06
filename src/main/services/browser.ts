@@ -160,6 +160,7 @@ const PICK_SCRIPT = `new Promise((resolve) => {
   const finish = (result) => {
     window.removeEventListener('keydown', onKey, true);
     window.removeEventListener('keyup', onKeyUp, true);
+    window.removeEventListener('keypress', onKeyPress, true);
     window.removeEventListener('wheel', block, { capture: true });
     window.removeEventListener('touchmove', block, { capture: true });
     window.__galaxyPinsHidden = false; window.__galaxyPinsMove?.();
@@ -174,12 +175,14 @@ const PICK_SCRIPT = `new Promise((resolve) => {
   const onKey = (event) => {
     if (event.key === 'Escape') { event.preventDefault(); finish(null); return; }
     if (!passing && SCROLL_KEYS.includes(event.key)) { event.preventDefault(); event.stopPropagation(); return; }
-    if (event.key === ' ') { event.preventDefault(); if (!passing) setPassing(true); return; }
+    // Space belongs to comment mode, held or repeating: the page never sees it.
+    if (event.key === ' ') { event.preventDefault(); event.stopImmediatePropagation(); if (!passing) setPassing(true); return; }
     const el = current();
     if (event.key === 'ArrowUp' && el && el.parentElement && el.parentElement !== document.documentElement) { event.preventDefault(); chain.push(el.parentElement); show(current().getBoundingClientRect()); }
     if (event.key === 'ArrowDown' && chain.length) { event.preventDefault(); chain.pop(); const next = current(); if (next) show(next.getBoundingClientRect()); }
   };
-  const onKeyUp = (event) => { if (event.key === ' ' && passing) { event.preventDefault(); setPassing(false); } };
+  const onKeyUp = (event) => { if (event.key !== ' ') return; event.preventDefault(); event.stopImmediatePropagation(); if (passing) setPassing(false); };
+  const onKeyPress = (event) => { if (event.key === ' ') { event.preventDefault(); event.stopImmediatePropagation(); } };
   const done = (kind, box, el) => finish({ kind, scroll: { x: scrollX, y: scrollY }, rect: { x: box.left, y: box.top, width: box.width, height: box.height }, viewport: { width: innerWidth, height: innerHeight }, url: location.href, title: document.title, element: describe(el) });
   cover.addEventListener('mousemove', (event) => {
     if (passing) return;
@@ -209,6 +212,7 @@ const PICK_SCRIPT = `new Promise((resolve) => {
   });
   window.addEventListener('keydown', onKey, true);
   window.addEventListener('keyup', onKeyUp, true);
+  window.addEventListener('keypress', onKeyPress, true);
   window.addEventListener('wheel', block, { capture: true, passive: false });
   window.addEventListener('touchmove', block, { capture: true, passive: false });
   window.__galaxyPickCancel = () => finish(null);
@@ -261,6 +265,8 @@ const pinScript = (pins: BrowserPin[]): string => `((pins) => {
 })(${JSON.stringify(pins)})`
 
 const PARTITION = 'persist:galaxy-browser'
+/** How far outside the window a background tab sits while an agent works in it. */
+const OFFSCREEN_GAP = 200
 
 export const SEARCH_URLS: Record<BrowserSearchEngine, string> = {
   duckduckgo: 'https://duckduckgo.com/?q=',
@@ -315,8 +321,13 @@ class BrowserService {
   private listeners = new Set<(state: BrowserState) => void>()
   requestNewTab: (url: string, openedByAgent: boolean) => void = () => {}
 
+  private detach: () => void = () => {}
   attach(window: BrowserWindow): void {
     this.window = window
+    // Reloading the app (Cmd+R) rebuilds the interface but leaves this native page where it was, so it is hidden until the interface places it again.
+    const hide = (): void => { if (!window.isDestroyed()) this.setBounds(null) }
+    window.webContents.on('did-start-loading', hide)
+    this.detach = () => { if (!window.isDestroyed()) window.webContents.off('did-start-loading', hide) }
     window.on('closed', () => {
       this.window = null
       this.view = null
@@ -324,6 +335,7 @@ class BrowserService {
   }
 
   close(): void {
+    this.detach()
     if (this.view && this.window && !this.window.isDestroyed()) this.window.contentView.removeChildView(this.view)
     this.view?.webContents.close()
     this.view = null
@@ -347,6 +359,8 @@ class BrowserService {
     })
     view.setBackgroundColor('#ffffff')
     view.setBorderRadius(0)
+    // A tab never shown in the panel still needs a real size: at 0x0 it never paints, and the live view captures only white.
+    view.setBounds(this.viewport)
     view.setVisible(false)
     this.window.contentView.addChildView(view)
     this.view = view
@@ -420,8 +434,16 @@ class BrowserService {
   private applyBounds(): void {
     if (!this.view) return
     if (!this.bounds || this.bounds.width < 4 || this.bounds.height < 4) {
-      this.view.setVisible(false)
-      this.view.setBounds(this.viewport)
+      // A hidden view stops painting, so input sent to it stalls and captures come back empty.
+      // While an agent works in a background tab it stays shown, but outside the window, where no one sees it.
+      const { width, height } = this.viewport
+      if (this.agentActive) {
+        this.view.setBounds({ x: -width - OFFSCREEN_GAP, y: -height - OFFSCREEN_GAP, width, height })
+        this.view.setVisible(true)
+      } else {
+        this.view.setVisible(false)
+        this.view.setBounds(this.viewport)
+      }
       return
     }
     this.viewport = {
@@ -470,8 +492,8 @@ class BrowserService {
   /** The page as it looks now, to stand in for the native view while something covers it. */
   async frame(): Promise<string | null> {
     if (!this.view) return null
-    // A hidden tab still paints for the live view.
-    const image = await this.view.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })
+    // Capturing shows a hidden tab to the renderer for that moment, so it paints a picture instead of an empty one.
+    const image = await this.view.webContents.capturePage(undefined, { stayHidden: false, stayAwake: true })
     return image.isEmpty() ? null : `data:image/jpeg;base64,${image.toJPEG(80).toString('base64')}`
   }
 
@@ -643,6 +665,8 @@ class BrowserService {
   setAgentActive(active: boolean): void {
     if (this.agentActive !== active) {
       this.agentActive = active
+      // A background tab keeps painting only while the agent works in it.
+      this.applyBounds()
       this.emit()
     }
     if (!active) {
@@ -783,7 +807,7 @@ class BrowserService {
       const shot = (await withTimeout(debuggerApi.sendCommand('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, ...this.pageSize, scale: 1 } }), 8000, 'Capture timed out')) as { data: string }
       return Buffer.from(shot.data, 'base64')
     }
-    const image = await withTimeout(this.ensureView().webContents.capturePage(undefined, { stayHidden: true, stayAwake: true }), 8000, 'Capture timed out')
+    const image = await withTimeout(this.ensureView().webContents.capturePage(undefined, { stayHidden: false, stayAwake: true }), 8000, 'Capture timed out')
     return image.isEmpty() ? null : image.toPNG()
   }
 
@@ -801,7 +825,7 @@ class BrowserService {
       this.shot = { x: size.width / width, y: size.height / height, width: size.width, height: size.height }
       return { mime: 'image/jpeg', base64: shot.data }
     }
-    let image = await withTimeout(view.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true }), 10000, 'The screenshot timed out after 10 seconds. The tab may not have painted yet; navigate it or try again.')
+    let image = await withTimeout(view.webContents.capturePage(undefined, { stayHidden: false, stayAwake: true }), 10000, 'The screenshot timed out after 10 seconds. The tab may not have painted yet; navigate it or try again.')
     if (image.getSize().width > SCREENSHOT_WIDTH) image = image.resize({ width: SCREENSHOT_WIDTH, quality: 'good' })
     const jpeg = image.toJPEG(72)
     if (jpeg.length === 0) throw new Error('The page has not painted yet')
@@ -896,7 +920,7 @@ class BrowserService {
     // Never a clipped DevTools capture: it lays the view out as the clip while it shoots, so the tab and its
     // thumbnail flash between the crop and the whole page. The whole view is shot and cut here instead.
     const view = await this.isolated<{ width: number; height: number }>('({ width: innerWidth, height: innerHeight })')
-    let whole = this.pageSize ? null : await withTimeout(this.wc.capturePage(undefined, { stayHidden: true, stayAwake: true }), 8000, 'Capture timed out').catch(() => null)
+    let whole = this.pageSize ? null : await withTimeout(this.wc.capturePage(undefined, { stayHidden: false, stayAwake: true }), 8000, 'Capture timed out').catch(() => null)
     if (!whole || whole.isEmpty()) {
       // A resized page shows scaled down in the panel, so its own pixels come from DevTools.
       if (!this.wc.debugger.isAttached()) this.wc.debugger.attach('1.3')

@@ -1,13 +1,14 @@
 import { spawn } from 'node:child_process'
-import { mkdir, open, readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { mkdir, open, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, sep } from 'node:path'
 import { rgPath as bundledRgPath } from '@vscode/ripgrep'
-import { artifactName, frontMatterProblem, isDocumentArtifact, isVisualArtifact, visualViewName, isTasksArtifact, parseFrontMatter, parseTaskMarkdown } from '@shared/artifacts'
+import { PLAN_ARTIFACT, artifactName, frontMatterProblem, isDocumentArtifact, isVisualArtifact, visualViewName, isTasksArtifact, parseFrontMatter, parseTaskMarkdown } from '@shared/artifacts'
 import type { FileDiff, ToolItem } from '@shared/types'
 import { outsideReadApproval } from '../agent/approval'
 import { skillNameForPath } from '../services/skills'
 import { displayPath, exists, isImagePath, looksBinary, mimeOf, resolvePath, truncateEnd } from '../util'
+import { makeDiff } from './diff'
 import { applyEditPatch, parseEditPatch, patchFiles, plannedContents, previewEditPatch } from './patch'
 import { bool, num, plural, str, ToolInputError, type ToolDef, type ToolResult } from './types'
 
@@ -303,7 +304,7 @@ export const editTool: ToolDef = {
   name: 'Edit',
   kind: 'edit',
   description:
-    `Apply a V4A (apply_patch) patch using @galaxysj/v4a. Pass only patch. Read existing files first and include enough context to identify each hunk. Paths are relative to the working directory, or absolute (~ allowed) for files outside it; changes outside the working directory need the user's approval. One patch can update, add, delete or move multiple files. This is not a unified git diff: use bare @@ or @@ followed by a context anchor, not numeric line ranges.
+    `Apply a V4A (apply_patch) patch using @galaxysj/v4a. Pass only patch. Read existing files first and include enough context to identify each hunk. Paths are relative to the working directory, or absolute (~ allowed) for files outside it; changes outside the working directory need the user's approval. One patch can update, add, delete or move multiple files. Prefer one patch for the whole change, but several Edit calls are fine. This is not a unified git diff: use bare @@ or @@ followed by a context anchor, not numeric line ranges.
 
 Example:
 *** Begin Patch
@@ -377,6 +378,12 @@ Update File hunks use a space for unchanged context, - for removed lines and + f
         titles.set(path, visualViewName(content))
         continue
       }
+      // The plan names itself in its front matter; without one it keeps the title Plan.
+      if (content !== null && artifactName(path)?.toLowerCase() === PLAN_ARTIFACT) {
+        const name = parseFrontMatter(content).meta.name?.trim()
+        if (name) titles.set(path, name)
+        continue
+      }
       if (content === null || !isDocumentArtifact(path)) continue
       const problem = frontMatterProblem(content)
       if (problem) throw new ToolInputError(`${basename(path)}: ${problem}`)
@@ -396,6 +403,94 @@ Update File hunks use a space for unchanged context, - for removed lines and + f
       text: `Applied patch to ${plural(diffs.length, 'file')}.${diffs.length ? '\n' + diffs.map((diff) => `${diff.created ? 'A' : diff.deleted ? 'D' : 'M'} ${diff.path}`).join('\n') : ''}`,
       meta: { diffs, ...(tasks?.length ? { tasks } : earlyTasks?.length ? { tasks: earlyTasks } : {}) }
     }
+  }
+}
+
+/** Removes files, shown in the timeline as deletions. */
+export const deleteTool: ToolDef = {
+  name: 'Delete',
+  kind: 'edit',
+  description: 'Delete one or more files. Paths are relative to the working directory, or absolute. Deleting outside the working directory needs the user\'s approval. It does not delete folders.',
+  parameters: {
+    type: 'object',
+    properties: { paths: { type: 'array', items: { type: 'string' }, description: 'Files to delete.' } },
+    required: ['paths']
+  },
+  present(input, ctx) {
+    const paths = Array.isArray(input.paths) ? input.paths.map(String) : []
+    return { title: paths.length === 1 ? `Delete ${basename(paths[0])}` : `Delete ${plural(paths.length, 'file')}`, detail: paths.length === 1 ? displayPath(resolvePath(paths[0], ctx.cwd)) : undefined }
+  },
+  approval(input, ctx) {
+    const paths = (Array.isArray(input.paths) ? input.paths.map(String) : []).map((path) => resolvePath(path, ctx.cwd))
+    return { action: { tool: 'Delete', paths, working_directory: ctx.cwd, outside_working_directory: paths.some((path) => path !== ctx.cwd && !path.startsWith(ctx.cwd + sep)) } }
+  },
+  async execute(input, ctx) {
+    const paths = (Array.isArray(input.paths) ? input.paths.map(String) : []).map((path) => resolvePath(path, ctx.cwd))
+    if (!paths.length) throw new ToolInputError('Give at least one path.')
+    const diffs: FileDiff[] = []
+    for (const path of paths) {
+      const info = await stat(path).catch(() => null)
+      if (!info) throw new ToolInputError(`No such file: ${path}`)
+      if (info.isDirectory()) throw new ToolInputError(`${path} is a folder; Delete only removes files.`)
+      const before = await readFile(path, 'utf8').catch(() => '')
+      await rm(path)
+      diffs.push({ ...makeDiff(path, before, null), deleted: true })
+    }
+    return { text: `Deleted ${plural(paths.length, 'file')}:\n${paths.join('\n')}`, meta: { diffs } }
+  }
+}
+
+interface NotebookCell { cell_type: string; source: string | string[]; metadata?: Record<string, unknown>; outputs?: unknown[]; execution_count?: number | null }
+
+/** Edits one cell of a Jupyter notebook without rewriting the JSON by hand. */
+export const notebookTool: ToolDef = {
+  name: 'EditNotebook',
+  kind: 'edit',
+  description: 'Edit a Jupyter notebook (.ipynb) cell. Read the notebook first. mode replace sets the source of the cell at cell_index, insert adds a new cell before cell_index (or at the end when cell_index equals the cell count), and delete removes it. cell_index is 0-based. A new or replaced cell keeps no outputs.',
+  parameters: {
+    type: 'object',
+    properties: {
+      path: { type: 'string', description: 'The notebook file.' },
+      cell_index: { type: 'integer', description: '0-based cell index.' },
+      mode: { type: 'string', enum: ['replace', 'insert', 'delete'] },
+      cell_type: { type: 'string', enum: ['code', 'markdown'], description: 'For insert, and to change a cell\'s type on replace.' },
+      source: { type: 'string', description: 'The cell\'s new source, for replace and insert.' }
+    },
+    required: ['path', 'cell_index', 'mode']
+  },
+  present(input, ctx) {
+    const path = resolvePath(str(input, 'path', true), ctx.cwd)
+    return { title: `Edit ${basename(path)}`, detail: displayPath(path) }
+  },
+  approval(input, ctx) {
+    const path = resolvePath(str(input, 'path', true), ctx.cwd)
+    if (path.startsWith(ctx.cwd + sep)) return null
+    return { action: { tool: 'EditNotebook', path, mode: input.mode, working_directory: ctx.cwd, outside_working_directory: true } }
+  },
+  async execute(input, ctx) {
+    const path = resolvePath(str(input, 'path', true), ctx.cwd)
+    const before = await readFile(path, 'utf8')
+    const notebook = JSON.parse(before) as { cells: NotebookCell[] }
+    if (!Array.isArray(notebook.cells)) throw new ToolInputError('This file has no notebook cells.')
+    const index = num(input, 'cell_index') ?? -1
+    const mode = str(input, 'mode', true)
+    const lines = (str(input, 'source') ?? '').split(/(?<=\n)/)
+    if (mode === 'insert') {
+      if (index < 0 || index > notebook.cells.length) throw new ToolInputError(`cell_index must be between 0 and ${notebook.cells.length}.`)
+      const type = str(input, 'cell_type') ?? 'code'
+      notebook.cells.splice(index, 0, type === 'code' ? { cell_type: 'code', source: lines, metadata: {}, outputs: [], execution_count: null } : { cell_type: 'markdown', source: lines, metadata: {} })
+    } else {
+      if (index < 0 || index >= notebook.cells.length) throw new ToolInputError(`cell_index must be between 0 and ${notebook.cells.length - 1}.`)
+      if (mode === 'delete') notebook.cells.splice(index, 1)
+      else if (mode === 'replace') {
+        const cell = notebook.cells[index]
+        const type = str(input, 'cell_type') ?? cell.cell_type
+        notebook.cells[index] = type === 'code' ? { ...cell, cell_type: 'code', source: lines, outputs: [], execution_count: null } : { cell_type: type, source: lines, metadata: cell.metadata ?? {} }
+      } else throw new ToolInputError('mode must be replace, insert or delete.')
+    }
+    const after = JSON.stringify(notebook, null, 1) + '\n'
+    await writeFile(path, after)
+    return { text: `${mode === 'delete' ? 'Deleted' : mode === 'insert' ? 'Inserted' : 'Replaced'} cell ${index} in ${path}. The notebook has ${plural(notebook.cells.length, 'cell')}.`, meta: { diffs: [makeDiff(path, before, after)] } }
   }
 }
 

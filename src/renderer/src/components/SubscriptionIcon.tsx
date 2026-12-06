@@ -2,6 +2,13 @@ import { UserRound } from 'lucide-react'
 import { useId, type ReactNode } from 'react'
 import { AcpAgents } from '@shared/acp-registry'
 import type { ModelBrand } from '@shared/models'
+import deepseekSvg from '../assets/brands/deepseek.svg?raw'
+import kimiSvg from '../assets/brands/kimi.svg?raw'
+import metaSvg from '../assets/brands/meta.svg?raw'
+import minimaxSvg from '../assets/brands/minimax.svg?raw'
+import mistralSvg from '../assets/brands/mistral.svg?raw'
+import qwenSvg from '../assets/brands/qwen.svg?raw'
+import zhipuSvg from '../assets/brands/zhipu.svg?raw'
 import { SUBSCRIPTION_ACCOUNT, type AccountId, type Subscription } from '@shared/types'
 
 interface Logo {
@@ -103,6 +110,9 @@ export function ModelBrandIcon({ brand, size = 15 }: { brand: ModelBrand; size?:
       </svg>
     )
   }
+  if (brand === 'Galaxy') return <GalaxyLogo size={size} />
+  const svg = BRAND_SVGS[brand]
+  if (svg) return <span className="inline-flex shrink-0" style={{ width: size, height: size, fontSize: size }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }} />
   const logo = LOGOS[brand === 'Claude' ? 'claude' : brand === 'GPT' ? 'codex' : 'grok']
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill={logo.color ?? 'currentColor'} fillRule="evenodd" className="shrink-0" aria-hidden="true">
@@ -110,3 +120,6 @@ export function ModelBrandIcon({ brand, size = 15 }: { brand: ModelBrand; size?:
     </svg>
   )
 }
+
+/** Maker logos from @lobehub/icons (MIT), inlined so uncoloured parts follow the text colour. */
+const BRAND_SVGS: Partial<Record<ModelBrand, string>> = { GLM: zhipuSvg, DeepSeek: deepseekSvg, Kimi: kimiSvg, MiniMax: minimaxSvg, Meta: metaSvg, Qwen: qwenSvg, Mistral: mistralSvg }

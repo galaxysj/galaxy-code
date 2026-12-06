@@ -8,6 +8,12 @@ const PIP_WIDTH = 320
 /** The picture area is a fixed size, and a window of any shape fits inside it. */
 const PIP_HEIGHT = 200
 const FIRST_FRAME_TIMEOUT_MS = 5000
+/** Below the chat header, when there is no overview card to sit under. */
+const PIP_TOP = 56
+/** The space between the overview card and the live view. */
+const PIP_GAP = 10
+/** How much of the live view stays in the window however far it is dragged. */
+const PIP_GRAB = 48
 /** How many other windows show as cards behind the picture, the most recent nearest. */
 const MAX_BEHIND = 4
 const NO_WINDOWS: ComputerWindow[] = []
@@ -108,8 +114,27 @@ function LiveWindow({ target, frame, onClose, onDrag }: { target: ComputerWindow
 }
 
 /** Shows the windows the open chat's agent has worked in as a stack. The picture follows the agent, and a click on a card behind it shows that window until the agent moves on. */
-export function ComputerPip({ inset = 0 }: { inset?: number }): ReactNode {
+export function ComputerPip({ right, overview }: { right: number; overview: boolean }): ReactNode {
+  // It sits under the overview card in the top right corner, or under the header without one, until the user drags it.
+  const [anchorTop, setAnchorTop] = useState(PIP_TOP)
+  const [dragged, setDragged] = useState<{ right: number; top: number } | null>(null)
+  useEffect(() => {
+    const card = overview ? document.querySelector<HTMLElement>('[data-overview-card]') : null
+    if (!card) { setAnchorTop(PIP_TOP); return }
+    const measure = (): void => setAnchorTop(Math.round(card.getBoundingClientRect().bottom + PIP_GAP))
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(card)
+    window.addEventListener('resize', measure)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [overview])
+  const place = dragged ?? { right, top: anchorTop }
   const apps = useStore((s) => (s.activeChatId ? s.computerWindows[s.activeChatId] : undefined)) ?? NO_WINDOWS
+  // The live view is for watching the agent work, so it goes away when the turn ends.
+  const working = useStore((s) => { const status = s.activeChatId ? s.chats[s.activeChatId]?.status : undefined; return status === 'running' || status === 'awaiting' })
   // Tabs the agent is browsing in, while the side panel does not show them.
   const browserKey = useStore((s) => Object.entries(s.browserStates)
     .filter(([tabId, state]) => tabId.startsWith('browser_') && state.agentActive && !(s.panelOpen && s.panelTab === tabId))
@@ -123,15 +148,13 @@ export function ComputerPip({ inset = 0 }: { inset?: number }): ReactNode {
   }, [apps, browserKey])
   const [closed, setClosed] = useState<number[]>([])
   const [chosen, setChosen] = useState<{ id: number; latest: number } | null>(null)
-  // Pixels from the top right corner, below the header, so the stack stays in the window when it is resized.
-  const [offset, setOffset] = useState({ right: 20, top: 56 })
   // Every shown window streams all the time, so a switch has its latest picture ready. Only the one in front redraws.
   const frames = useRef(new Map<number, string>())
   const frontId = useRef<number | null>(null)
   const [, redraw] = useState(0)
 
   const viewed = useStore((s) => s.desktopViews)
-  const open = windows.filter(({ id }) => !closed.includes(id) && !Object.values(viewed).includes(id))
+  const open = !working ? [] : windows.filter(({ id }) => !closed.includes(id) && !Object.values(viewed).includes(id))
   const latest = open[open.length - 1]
   const front = latest && ((chosen?.latest === latest.id && open.find(({ id }) => id === chosen.id)) || latest)
   const behind = front ? open.filter(({ id }) => id !== front.id).slice(-MAX_BEHIND) : []
@@ -180,11 +203,16 @@ export function ComputerPip({ inset = 0 }: { inset?: number }): ReactNode {
   }, [shown])
 
   const startDrag = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    if ((event.target as HTMLElement).closest('button')) return
-    const start = { x: event.clientX, y: event.clientY, top: offset.top, right: Math.max(offset.right, inset ? inset + 14 : 0) }
+    if (event.button !== 0 || (event.target as HTMLElement).closest('button')) return
+    event.preventDefault()
+    const start = { x: event.clientX, y: event.clientY, ...place }
     const handle = event.currentTarget
     handle.setPointerCapture(event.pointerId)
-    const move = (next: PointerEvent): void => setOffset({ right: Math.max(0, start.right + start.x - next.clientX), top: Math.max(0, start.top + next.clientY - start.y) })
+    // Kept inside the window, so it can always be grabbed again.
+    const move = (next: PointerEvent): void => setDragged({
+      right: Math.min(Math.max(0, start.right + start.x - next.clientX), window.innerWidth - PIP_GRAB),
+      top: Math.min(Math.max(0, start.top + next.clientY - start.y), window.innerHeight - PIP_GRAB)
+    })
     const end = (): void => {
       handle.removeEventListener('pointermove', move)
       handle.removeEventListener('pointerup', end)
@@ -195,9 +223,9 @@ export function ComputerPip({ inset = 0 }: { inset?: number }): ReactNode {
     handle.addEventListener('pointercancel', end)
   }
 
-  if (!latest || !front) return null
+  if (!working || !latest || !front) return null
   return (
-    <div className="pop-in fixed z-[55]" style={{ top: offset.top, right: Math.max(offset.right, inset ? inset + 14 : 0) }}>
+    <div className="pop-in fixed z-[55] w-max" style={{ right: place.right, top: place.top }}>
       {behind.map((entry, index) => (
         <button
           key={entry.id}

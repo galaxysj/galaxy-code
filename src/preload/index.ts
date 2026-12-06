@@ -49,6 +49,8 @@ const api: GalaxyApi = {
     remove: call('projects.remove'),
     pickFolder: call('projects.pickFolder'),
     git: call('projects.git'),
+    branches: call('projects.branches'),
+    switchBranch: call('projects.switchBranch'),
     reveal: call('projects.reveal')
   },
   chats: {
@@ -59,6 +61,9 @@ const api: GalaxyApi = {
     update: call('chats.update'),
     remove: call('chats.remove'),
     markRead: call('chats.markRead'),
+    stopAgent: call('chats.stopAgent'),
+    tellAgent: call('chats.tellAgent'),
+    setAgentRun: call('chats.setAgentRun'),
     approve: call('chats.approve'),
     answer: call('chats.answer'),
     login: call('chats.login'),
@@ -96,6 +101,8 @@ const api: GalaxyApi = {
   },
   editor: {
     complete: call('editor.complete'),
+    autoImports: call('editor.autoImports'),
+    findInProject: call('editor.findInProject'),
     suggestEdit: call('editor.suggestEdit'),
     inlineEdit: call('editor.inlineEdit'),
     cancelInlineEdit: call('editor.cancelInlineEdit'),
@@ -123,6 +130,7 @@ const api: GalaxyApi = {
     frame: call('browser.frame'),
     clearData: call('browser.clearData'),
     openChrome: call('browser.openChrome'),
+    diagnose: call('browser.diagnose'),
     chromeTabs: call('browser.chromeTabs'),
     focusChromeTab: call('browser.focusChromeTab'),
     clearChromeData: call('browser.clearChromeData'),

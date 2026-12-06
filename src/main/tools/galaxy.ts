@@ -5,7 +5,7 @@ import { nativeImage } from 'electron'
 import { basename, extname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { resolveImageModels } from '@shared/catalog'
-import type { AskQuestion, PresentedFile } from '@shared/types'
+import type { AskQuestion, PresentedFile, TaskEntry } from '@shared/types'
 import { browser, saveBrowserScreenshot, type BrowserAction } from '../services/browser'
 import type { PromptRequest } from '../services/browserLogin'
 import { chromeBrowser } from '../services/chromeBrowser'
@@ -770,5 +770,114 @@ export const imageGenerationTool: ToolDef = {
       images: images.slice(0, 2).map((image) => ({ mime: image.mime, base64: image.data.toString('base64') })),
       meta: { images: saved, summary: truncateEnd(prompt, 400) }
     }
+  }
+}
+
+function parseTodos(input: Record<string, unknown>): TaskEntry[] {
+  const raw = input.todos
+  if (!Array.isArray(raw)) throw new ToolInputError('`todos` must be an array')
+  return raw.map((entry) => {
+    const todo = (entry ?? {}) as Record<string, unknown>
+    const status = todo.status === 'completed' || todo.status === 'in_progress' ? todo.status : 'pending'
+    return { content: String(todo.content ?? todo.title ?? '').trim(), status } as TaskEntry
+  }).filter((todo) => todo.content)
+}
+
+/** The to-do list the user sees above the chat input. */
+export const todoTool: ToolDef = {
+  name: 'TodoWrite',
+  kind: 'task',
+  description:
+    'Create or update the to-do list for the current work. The user sees it above the chat input. Each call replaces the whole list, so always send every item with its current status. Use it for work with three or more steps: write the list before starting, keep exactly one item in_progress, and mark each item completed as soon as it is done. Skip it for simple requests.',
+  parameters: {
+    type: 'object',
+    properties: {
+      todos: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            content: { type: 'string', description: 'What needs doing, in the imperative.' },
+            status: { type: 'string', enum: ['pending', 'in_progress', 'completed'] }
+          },
+          required: ['content', 'status']
+        }
+      }
+    },
+    required: ['todos']
+  },
+  present(input) {
+    const todos = Array.isArray(input.todos) ? (input.todos as { status?: string }[]) : []
+    const done = todos.filter((todo) => todo.status === 'completed').length
+    return { title: done === 0 ? `Planned ${plural(todos.length, 'task')}` : `Updated tasks (${done}/${todos.length} done)` }
+  },
+  async execute(input) {
+    const tasks = parseTodos(input)
+    const done = tasks.filter((task) => task.status === 'completed').length
+    return { text: `To-do list updated: ${done} of ${tasks.length} completed.`, meta: { tasks } }
+  }
+}
+
+/** Finds earlier chats by title and message text, so the agent can pick up past work. */
+export const searchChatsTool: ToolDef = {
+  name: 'SearchConversations',
+  kind: 'grep',
+  parallel: true,
+  description: 'Search the user\'s earlier chats in Galaxy Code by words in their titles and messages. Returns matching chats with their ID, title, date and the matching lines. Use it when the user refers to something from a past conversation.',
+  parameters: {
+    type: 'object',
+    properties: {
+      query: { type: 'string', description: 'Words to look for, case-insensitive.' },
+      limit: { type: 'integer', description: 'Most chats to return, default 10.' }
+    },
+    required: ['query']
+  },
+  present(input) {
+    return { title: `Searched chats for "${str(input, 'query') ?? ''}"`, meta: { query: str(input, 'query') } }
+  },
+  async execute(input, ctx) {
+    const words = str(input, 'query', true).toLowerCase().split(/\s+/).filter(Boolean)
+    const limit = Math.min(50, Math.max(1, num(input, 'limit') ?? 10))
+    const self = ctx.session.team?.chatId ?? ctx.session.id
+    const results: string[] = []
+    for (const chat of store.chatList()) {
+      if (chat.id === self || results.length >= limit) continue
+      const lines: string[] = []
+      for (const item of store.doc(chat.id).items) {
+        if (item.kind !== 'user' && item.kind !== 'assistant') continue
+        for (const line of item.text.split('\n')) {
+          const lower = line.toLowerCase()
+          if (words.every((word) => lower.includes(word))) lines.push(`${item.kind === 'user' ? 'User' : 'Agent'}: ${line.trim().slice(0, 200)}`)
+          if (lines.length >= 3) break
+        }
+        if (lines.length >= 3) break
+      }
+      const titleHit = words.every((word) => chat.title.toLowerCase().includes(word))
+      if (!titleHit && !lines.length) continue
+      results.push(`- ${chat.title} (id ${chat.id}, ${new Date(chat.updatedAt).toISOString().slice(0, 10)})${lines.length ? '\n' + lines.map((line) => `  ${line}`).join('\n') : ''}`)
+    }
+    return { text: results.length ? results.join('\n') : 'No earlier chat matches.', meta: { matches: results.length } }
+  }
+}
+
+/** Gives the chat a clearer title. */
+export const renameChatTool: ToolDef = {
+  name: 'RenameChat',
+  kind: 'other',
+  description: 'Rename this chat in the sidebar. Use it when the user asks, or when the conversation has clearly moved to a subject its title no longer describes.',
+  parameters: {
+    type: 'object',
+    properties: { title: { type: 'string', description: 'A short title, a few words.' } },
+    required: ['title']
+  },
+  present(input) {
+    return { title: 'Renamed chat', detail: str(input, 'title') }
+  },
+  async execute(input, ctx) {
+    const title = str(input, 'title', true).trim().slice(0, 120)
+    // Imported here: the chat manager imports the tools.
+    const { manager } = await import('../agent/manager')
+    manager.update(ctx.session.team?.chatId ?? ctx.session.id, { title })
+    return { text: `Renamed the chat to "${title}".` }
   }
 }

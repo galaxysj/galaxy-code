@@ -1,15 +1,15 @@
-import { CircleAlert, Ellipsis, GitBranch, Laptop, PanelLeft, PanelRight, SquarePen } from 'lucide-react'
+import { CircleAlert, Ellipsis, GitBranch, Laptop, PanelLeft, PanelRight, SquarePen, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { hasModelKey } from '@shared/catalog'
 import type { Chat, ToolItem } from '@shared/types'
 import { cn } from './lib/utils'
 import { useActiveChat, useStore } from './store'
 import { Composer } from './components/Composer'
-import { SettingsPage } from './components/Settings'
+import { ACCENTS, SettingsPage } from './components/Settings'
 import { AttachmentPreview } from './components/AttachmentPreview'
-import { ComputerPip } from './components/ComputerPip'
 import { Resizer, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from './components/Resizer'
 import { CHAT_COLUMN_WIDTH, OverviewCard, OVERVIEW_WIDTH } from './components/SessionCard'
+import { ComputerPip } from './components/ComputerPip'
 import { ChatMenu } from './components/ChatMenu'
 import { Sidebar } from './components/Sidebar'
 import { SidePanel } from './components/SidePanel'
@@ -18,6 +18,15 @@ import { IconButton, Spinner } from './components/ui'
 
 function useTheme(): void {
   const theme = useStore((s) => s.settings.theme)
+  const accentId = useStore((s) => s.settings.accentColor)
+  useEffect(() => {
+    const accent = ACCENTS.find((entry) => entry.id === accentId)
+    const root = document.documentElement
+    if (!accent?.light) { root.style.removeProperty('--accent-light'); root.style.removeProperty('--accent-dark'); delete root.dataset.accent; return }
+    root.style.setProperty('--accent-light', accent.light)
+    root.style.setProperty('--accent-dark', accent.dark!)
+    root.dataset.accent = accent.id
+  }, [accentId])
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)')
     const apply = (): void => {
@@ -31,8 +40,12 @@ function useTheme(): void {
 }
 
 function ChatHeader({ chat, sidebarOpen }: { chat: Chat | null; sidebarOpen: boolean }): ReactNode {
+  // Shown as the leftmost panel tab while maximized, so the header does not repeat the title.
+  const inTab = useStore((s) => s.panelOpen && s.panelMaximized && s.chatTabActive)
   const platform = useStore((s) => s.platform)
   const mainAgent = useStore((s) => s.mainAgent)
+  const openAgents = useStore((s) => s.openAgents)
+  const closeAgent = useStore((s) => s.closeAgent)
   const chatItems = useStore((s) => (chat ? s.items[chat.id] : undefined))
   const subagents = (chatItems ?? []).filter((item): item is ToolItem => item.kind === 'tool' && item.tool === 'agent' && !item.parentId)
   const panelOpen = useStore((s) => s.panelOpen)
@@ -51,7 +64,7 @@ function ChatHeader({ chat, sidebarOpen }: { chat: Chat | null; sidebarOpen: boo
   }
 
   return (
-    <div className={cn('relative flex h-[46px] shrink-0 items-center gap-1 pr-2', sidebarOpen ? 'pl-4' : platform === 'darwin' ? 'pl-[84px]' : 'pl-2')}>
+    <div className={cn('relative flex h-[46px] shrink-0 items-center gap-1 pr-2', sidebarOpen ? 'pl-2' : platform === 'darwin' ? 'pl-[84px]' : 'pl-2')}>
       {!sidebarOpen && (
         <>
           <IconButton label="Show sidebar" onClick={() => useStore.setState({ sidebarOpen: true })}>
@@ -62,7 +75,7 @@ function ChatHeader({ chat, sidebarOpen }: { chat: Chat | null; sidebarOpen: boo
           </IconButton>
         </>
       )}
-      <div className="drag relative z-0 flex h-full min-w-0 flex-1 items-center gap-2 pl-1">
+      <div className="drag relative z-0 flex h-full min-w-0 flex-1 items-center gap-0.5 py-1.5">
         {chat &&
           (editing ? (
             <input
@@ -80,28 +93,30 @@ function ChatHeader({ chat, sidebarOpen }: { chat: Chat | null; sidebarOpen: boo
             <button
               type="button"
               onClick={() => useStore.setState({ mainAgent: null })}
-              className={cn('no-drag flex h-7 min-w-0 items-center gap-1.5 rounded-md px-2 text-[13px] transition-colors', mainAgent ? 'text-muted hover:bg-hover hover:text-fg' : 'bg-hover text-fg')}
+              className={cn('no-drag flex h-8 min-w-[72px] max-w-[260px] items-center gap-2 rounded-lg px-2.5 text-[13px] transition-colors', mainAgent ? 'text-muted hover:bg-hover/60 hover:text-fg' : 'bg-hover text-fg', inTab && 'hidden')}
               title={`${project ? `${project.name}${chat.worktree ? ` · ${chat.worktree.branch}` : ''}\n` : ''}Double-click to rename`}
               onDoubleClick={() => {
                 setTitle(chat.title)
                 setEditing(true)
               }}
             >
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-subtle" />
               <span className="min-w-0 truncate">{chat.title}</span>
               {chat.worktree ? <GitBranch size={13} className="shrink-0 text-muted" /> : project ? <Laptop size={13} className="shrink-0 text-muted" /> : null}
             </button>
           ))}
-        {chat && subagents.map((agent) => (
-          <button
+        {/* Opened subagent tabs stay until their X is pressed, whichever page is in front. */}
+        {chat && !inTab && subagents.filter((agent) => openAgents.includes(agent.id)).map((agent) => (
+          <div
             key={agent.id}
-            type="button"
-            onClick={() => useStore.setState({ mainAgent: agent.id })}
-            className={cn('no-drag flex h-7 min-w-0 max-w-[220px] items-center gap-2 rounded-md px-2 text-[13px] transition-colors', mainAgent === agent.id ? 'bg-hover italic text-fg' : 'text-muted hover:bg-hover hover:text-fg')}
-            title={agent.title}
+            className={cn('no-drag group/agenttab flex h-8 min-w-[72px] max-w-[260px] items-center gap-1 rounded-lg pl-2.5 pr-1 text-[13px] transition-colors', mainAgent === agent.id ? 'bg-hover text-fg' : 'text-muted hover:bg-hover/60 hover:text-fg')}
           >
-            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-subtle" />
-            <span className="min-w-0 truncate">{agent.title}</span>
-          </button>
+            <button type="button" onClick={() => useStore.setState({ mainAgent: agent.id })} title={agent.title} className="flex h-full min-w-0 flex-1 items-center gap-2">
+              <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full bg-subtle', agent.status === 'running' && 'animate-pulse')} />
+              <span className="min-w-0 truncate">{agent.title}</span>
+            </button>
+            <button type="button" aria-label="Close subagent tab" title="Close" onClick={() => closeAgent(agent.id)} className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted hover:bg-hover hover:text-fg"><X size={12} /></button>
+          </div>
         ))}
       </div>
       {chat && (
@@ -163,6 +178,8 @@ export function App(): ReactNode {
   const init = useStore((s) => s.init)
   const sidebarOpen = useStore((s) => s.sidebarOpen)
   const panelOpen = useStore((s) => s.panelOpen)
+  const maximized = useStore((s) => s.panelOpen && s.panelMaximized)
+  const chatTab = useStore((s) => s.chatTabActive) && maximized
   const settingsOpen = useStore((s) => s.settingsOpen)
   const attachmentPreview = useStore((s) => s.attachmentPreview)
   const toast = useStore((s) => s.toast)
@@ -252,7 +269,7 @@ export function App(): ReactNode {
       </aside>
       {sidebarOpen && !settingsOpen && <Resizer gutter={sidebarWidth} width={sidebarWidth} min={SIDEBAR_MIN_WIDTH} max={SIDEBAR_MAX_WIDTH} direction={1} onChange={setSidebarWidth} onStart={() => setResizing('sidebar')} onEnd={() => setResizing(null)} onCommit={(width) => void updateSettings({ sidebarWidth: Math.round(width) })} />}
       <div className={cn('workspace-surface flex min-w-0 flex-1 overflow-hidden', settingsOpen && 'invisible')}>
-        <main className={cn('chat-surface flex min-w-[380px] flex-1 flex-col overflow-hidden', !newUi && (sidebarOpen || panelOpen) && 'm-1.5 rounded-xl shadow-[0_0_0_1px_var(--border)]')}>
+        <main style={chatTab ? { left: sidebarOpen ? sidebarWidth : 0 } : undefined} className={cn('chat-surface flex min-w-[380px] flex-1 flex-col overflow-hidden', maximized && !chatTab && 'hidden', chatTab && 'absolute bottom-0 right-0 top-[46px] z-10', !newUi && (sidebarOpen || panelOpen) && 'm-1.5 rounded-xl shadow-[0_0_0_1px_var(--border)]')}>
           <ChatHeader chat={chat} sidebarOpen={sidebarOpen} />
           {chat ? (
             <div className="flex min-h-0 flex-1 flex-col" style={{ '--chat-shift': `${chatShift}px` } as CSSProperties}>
@@ -265,7 +282,7 @@ export function App(): ReactNode {
             <Welcome />
           )}
         </main>
-        <aside aria-hidden={!panelOpen} inert={!panelOpen} className={cn('animated-pane relative shrink-0 overflow-hidden', resizing === 'panel' && 'pane-resizing')} style={{ width: panelOpen ? Math.min(panelWidth, maxPanel()) : 0, opacity: panelOpen ? 1 : 0, pointerEvents: panelOpen ? 'auto' : 'none' }}>
+        <aside aria-hidden={!panelOpen} inert={!panelOpen} className={cn('animated-pane relative shrink-0 overflow-hidden', resizing === 'panel' && 'pane-resizing', maximized && 'flex-1')} style={{ width: maximized ? undefined : panelOpen ? Math.min(panelWidth, maxPanel()) : 0, opacity: panelOpen ? 1 : 0, pointerEvents: panelOpen ? 'auto' : 'none' }}>
           <Resizer width={Math.min(panelWidth, maxPanel())} min={MIN_PANEL_WIDTH} max={maxPanel()} direction={-1} onChange={setPanelWidth} onStart={() => setResizing('panel')} onEnd={() => setResizing(null)} onCollapse={() => { setResizing(null); useStore.getState().setPanel(false) }} onExpand={() => { setResizing(null); if (useStore.getState().panelTabs.length) useStore.setState({ panelOpen: true }) }} onCommit={(width) => void updateSettings({ panelWidth: Math.round(width) })} />
           <div className={cn('animated-pane-content absolute overflow-hidden', newUi ? 'inset-0 border-l border-line' : 'inset-y-1.5 left-px right-1.5 rounded-xl shadow-[inset_0_0_0_1px_var(--border)]')} style={{ transform: panelOpen ? 'translateX(0)' : 'translateX(16px)' }}>
             <SidePanel root={root} covered={settingsOpen !== null || attachmentPreview !== null || !panelOpen} />
@@ -276,12 +293,8 @@ export function App(): ReactNode {
       {gitError && <ErrorDialog title="Instant commit failed" message={gitError} onClose={() => useStore.setState({ gitError: null })} onFix={() => fixWithAgent(gitError, () => useStore.setState({ gitError: null }))} />}
       {appError && <ErrorDialog title="Error" message={appError} onClose={() => useStore.setState({ appError: null })} onFix={() => fixWithAgent(appError, () => useStore.setState({ appError: null }))} />}
       {attachmentPreview && <AttachmentPreview key={attachmentPreview.id} file={attachmentPreview} />}
-      {/* The browser is a native view above the page, so the picture keeps to the left of the side panel. */}
-      {/* Settings is a page of its own, so nothing that floats over the app shows on it. */}
-      <div className={settingsOpen ? 'hidden' : 'contents'}>
-        <ComputerPip inset={panelSpace} />
-      </div>
       {chat && overviewOpen && !settingsOpen && <OverviewCard chat={chat} right={panelSpace + 14} docked={overviewDocked} />}
+      {chat && !settingsOpen && <ComputerPip right={panelSpace + 14} overview={overviewOpen} />}
       {toast && (
         <div
           key={toast.id}
