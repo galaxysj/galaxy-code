@@ -416,7 +416,7 @@
           <div><button type="button" id="demo-reset">Reset</button> <button type="button" id="demo-expand">Expand demo</button></div>
         </div>
         <div class="demo-frame" id="demo-frame">
-          <iframe id="app-demo" src="demo/index.html" title="Interactive Galaxy Code v2.0 app" loading="lazy" allow="fullscreen"></iframe>
+          <iframe id="app-demo" title="Interactive Galaxy Code v2.0 app" loading="lazy" allow="fullscreen"></iframe>
         </div>
       </div>
     </section>
@@ -644,6 +644,9 @@
   <script>
     var demo = document.getElementById('app-demo')
     var demoFrame = document.getElementById('demo-frame')
+    // A fresh address on every visit, so a browser never shows a cached older demo page.
+    function demoUrl() { return 'demo/index.html?t=' + Date.now() }
+    demo.src = demoUrl()
     function sizeDemo() {
       var scale = Math.min(demoFrame.clientWidth / 1360, demoFrame.clientHeight / 880)
       demo.style.transform = 'scale(' + scale + ')'
@@ -656,7 +659,7 @@
     }
     new ResizeObserver(sizeDemo).observe(demoFrame)
     demo.addEventListener('load', syncDemoTheme)
-    document.getElementById('demo-reset').addEventListener('click', function () { demo.src = 'demo/index.html' })
+    document.getElementById('demo-reset').addEventListener('click', function () { demo.src = demoUrl() })
     function expandDemo(open) {
       demoFrame.classList.toggle('expanded', open)
       document.body.classList.toggle('demo-open', open)
