@@ -131,7 +131,7 @@ export function Button({ variant = 'secondary', size = 'md', className, children
         variant === 'primary' && 'bg-accent text-on-accent hover:opacity-90',
         variant === 'secondary' && 'border border-line-strong bg-elev text-fg hover:bg-hover',
         variant === 'ghost' && 'text-muted hover:bg-hover hover:text-fg',
-        variant === 'danger' && 'border border-danger/40 bg-white text-danger hover:bg-[color-mix(in_srgb,var(--red)_8%,white)]',
+        variant === 'danger' && 'border border-danger/40 bg-elev text-danger hover:bg-[color-mix(in_srgb,var(--red)_8%,white)]',
         className
       )}
       {...rest}

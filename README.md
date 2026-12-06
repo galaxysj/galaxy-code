@@ -59,15 +59,13 @@ The `dev`, `start`, `build`, and distribution commands automatically prepare exe
 | Codex | Install the `codex` CLI, then sign in through the app or use an existing login. |
 | OpenCode | Install the `opencode` CLI, then sign in if you need more models. |
 | Cursor/Grok | Install the Cursor/Grok CLI, then sign in through the app or use an existing login. |
-| Antigravity | Install the `agy` CLI and authenticate your account. This integration uses `agy-acp`, an unofficial adapter which may result in the suspension of your Google account. **Use at your own risk.** |
+| Antigravity | Install the `agy` CLI, then sign in through the app or use an existing login. |
 
 If a CLI is not detected automatically, set its executable path in the provider settings. ACP model, mode, and other session options come from the connected agent.
 
 Chats remain tied to their initial provider. Start a new chat to use a different provider.
 
 The OpenRouter key also powers chat title generation, image generation, Auto approval, and some editor assistance features like tabs. These features require their own OpenRouter configuration even when using Claude Code or Codex for chat.
-
-Antigravity is an unofficial integration. The app explains the possibility of account restrictions or suspension from third-party adapter access and downloads the adapter when needed.
 
 ## Permissions and data
 

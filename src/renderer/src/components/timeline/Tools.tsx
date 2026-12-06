@@ -842,7 +842,7 @@ const isPlanPath = (path: string): boolean => artifactName(path)?.toLowerCase() 
 function PlanCard({ path, name, label }: { path: string; name: string; label: string }): ReactNode {
   const openFile = useStore((s) => s.openFile)
   return (
-    <button type="button" onClick={() => openFile(path)} className="plan-card group/plan my-2 flex w-full items-center gap-3 rounded-2xl border border-line bg-white px-5 py-3 text-left transition-colors hover:bg-[color-mix(in_srgb,var(--bg-hover)_50%,white)]">
+    <button type="button" onClick={() => openFile(path)} className="plan-card group/plan my-2 flex w-full items-center gap-3 rounded-2xl border border-line bg-elev px-5 py-3 text-left transition-colors hover:bg-[color-mix(in_srgb,var(--bg-hover)_50%,white)]">
       <span className="min-w-0 flex-1">
         <span className="block text-[12.5px] text-muted">{label}</span>
         <span className="mt-0.5 block truncate text-[15px] text-fg">{name}</span>

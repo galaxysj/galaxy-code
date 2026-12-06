@@ -1131,3 +1131,20 @@
 :root[data-accent] .plan-build {
   color: #fff;
 }
+
+/* The message box and its chips stay white in both themes, so the text inside them uses the light palette. */
+:root[data-theme='dark'] .light-surface {
+  --fg: #22211d;
+  --fg-muted: #6c6b66;
+  --fg-subtle: #9b9b96;
+  --accent: #22211d;
+  --on-accent: #fbfbf9;
+  --bg-hover: rgba(23, 22, 18, 0.055);
+  --bg-active: rgba(23, 22, 18, 0.09);
+  --border: rgba(23, 22, 18, 0.1);
+  --border-strong: rgba(23, 22, 18, 0.2);
+  --input-ring: rgba(23, 22, 18, 0.11);
+  --bg-elev: #ffffff;
+  --bg-inset: #ededed;
+  color: var(--fg);
+}
