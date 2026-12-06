@@ -159,7 +159,7 @@ async function loginAcp(id: AccountId, label: string): Promise<{ ok: boolean; me
       {
         protocolVersion: 1,
         clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, auth: { terminal: true }, _meta: { 'terminal-auth': true } },
-        clientInfo: { name: 'galaxy-code', title: 'Galaxy Code', version: '0.1.0' }
+        clientInfo: { name: 'galaxy-code', title: 'Galaxy Code', version: '2.0.0' }
       },
       30000
     )

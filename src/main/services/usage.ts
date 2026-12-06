@@ -32,7 +32,7 @@ async function claudeUsage(): Promise<{ plan: string | null; windows: UsageWindo
     prompt: idle(),
     options: {
       abortController: controller,
-      env: { ...(process.env as Record<string, string>), CLAUDE_AGENT_SDK_CLIENT_APP: 'galaxy-code/0.1.0' },
+      env: { ...(process.env as Record<string, string>), CLAUDE_AGENT_SDK_CLIENT_APP: 'galaxy-code/2.0.0' },
       ...(executable ? { pathToClaudeCodeExecutable: executable } : {})
     }
   })

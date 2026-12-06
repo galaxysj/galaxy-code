@@ -66,7 +66,7 @@ export async function startCodexProcess(extraArgs: string[] = [], cwd?: string):
   await rpc.request(
     'initialize',
     {
-      clientInfo: { name: 'galaxy_code', title: 'Galaxy Code', version: '0.1.0' },
+      clientInfo: { name: 'galaxy_code', title: 'Galaxy Code', version: '2.0.0' },
       capabilities: { experimentalApi: true, requestAttestation: false }
     },
     30000

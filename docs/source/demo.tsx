@@ -41,10 +41,13 @@ const history: Record<string, Item[]> = {
   team: [
     item('team-q', { kind: 'user', text: 'Rewrite the cart: move state to a store, add a drawer UI and cover it with tests.', attachments: [], revertible: true }),
     item('team-a1', { kind: 'tool', tool: 'agent', name: 'Agent', title: 'Cart store', input: { description: 'Cart store', prompt: 'Move cart state into a store with add, remove and total.' }, status: 'done', meta: { agentType: 'general' }, output: 'Moved cart state into src/cart/store.ts with add, remove and total selectors.' }),
+    item('team-a1-edit', { kind: 'tool', tool: 'edit', name: 'edit_file', title: 'Edited store.ts', parentId: 'team-a1', input: {}, status: 'done', output: 'Wrote src/cart/store.ts.' }),
     item('team-a1-msg', { kind: 'assistant', parentId: 'team-a1', text: 'Created `src/cart/store.ts` and switched the cart page to read from it.' }),
     item('team-a2', { kind: 'tool', tool: 'agent', name: 'Agent', title: 'Cart drawer UI', input: { description: 'Cart drawer UI', prompt: 'Add a slide-in cart drawer.' }, status: 'done', meta: { agentType: 'general' }, output: 'Added CartDrawer with a quantity stepper and a checkout button.' }),
+    item('team-a2-edit', { kind: 'tool', tool: 'edit', name: 'edit_file', title: 'Edited CartDrawer.tsx', parentId: 'team-a2', input: {}, status: 'done', output: 'Wrote src/cart/CartDrawer.tsx.' }),
     item('team-a2-msg', { kind: 'assistant', parentId: 'team-a2', text: 'Added `CartDrawer.tsx` with a quantity stepper and a checkout button.' }),
     item('team-a3', { kind: 'tool', tool: 'agent', name: 'Agent', title: 'Cart tests', input: { description: 'Cart tests', prompt: 'Cover the store and the drawer with tests.' }, status: 'done', meta: { agentType: 'general' }, output: 'Added 6 tests for the store and 3 for the drawer.' }),
+    item('team-a3-edit', { kind: 'tool', tool: 'edit', name: 'edit_file', title: 'Edited cart.test.ts', parentId: 'team-a3', input: {}, status: 'done', output: 'Wrote src/cart/cart.test.ts.' }),
     item('team-a3-msg', { kind: 'assistant', parentId: 'team-a3', text: 'Wrote tests for adding, removing and totals, and for the drawer states.' }),
     item('team-answer', { kind: 'assistant', text: 'Three subagents worked in parallel:\n\n- **Cart store**: state now lives in `src/cart/store.ts`.\n- **Cart drawer UI**: a slide-in drawer with a quantity stepper.\n- **Cart tests**: 9 new tests.\n\nOpen any subagent tab to see its work or message it.' }),
     item('team-turn', { kind: 'turn', durationMs: 73000 })
@@ -163,7 +166,15 @@ const api: GalaxyApi = {
   onChatEvent: (listener: (event: ChatEvent) => void) => { chatListeners.add(listener); return () => chatListeners.delete(listener) },
   onUiEvent: (listener: (event: UiEvent) => void) => { uiListeners.add(listener); return () => uiListeners.delete(listener) }
 }
-window.galaxy = api
+// Anything the demo does not implement answers with nothing instead of throwing, so newer parts of the app still open.
+const lenient = <T extends object>(target: T): T => new Proxy(target, {
+  get(object, key, receiver) {
+    const value = Reflect.get(object, key, receiver)
+    if (value === undefined && typeof key === 'string' && key !== 'then') return lenient(async () => undefined)
+    return value && typeof value === 'object' && !Array.isArray(value) ? lenient(value) : value
+  }
+})
+window.galaxy = lenient(api)
 const syncTerminalBorder = (): void => {
   const { panelTab, panelTabs } = useStore.getState()
   document.documentElement.classList.toggle('demo-terminal-active', panelTabs.some((tab) => tab.id === panelTab && tab.type === 'terminal'))

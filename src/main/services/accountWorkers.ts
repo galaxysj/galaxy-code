@@ -61,7 +61,7 @@ class ClaudeWorker {
         persistSession: false,
         thinking: { type: 'disabled' },
         systemPrompt: 'You are a text tool inside a code editor. Each message carries its own instructions; follow them exactly and reply with only the requested text. Earlier messages, if any, are unrelated.',
-        env: { ...(process.env as Record<string, string>), CLAUDE_AGENT_SDK_CLIENT_APP: 'galaxy-code/0.1.0' },
+        env: { ...(process.env as Record<string, string>), CLAUDE_AGENT_SDK_CLIENT_APP: 'galaxy-code/2.0.0' },
         ...(executable ? { pathToClaudeCodeExecutable: executable } : {})
       }
     })
