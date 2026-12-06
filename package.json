@@ -70,6 +70,7 @@
   "build": {
     "appId": "com.galaxysj.galaxycode",
     "productName": "Galaxy Code",
+    "artifactName": "Galaxy Code 2.0.${ext}",
     "directories": {
       "buildResources": "build",
       "output": "release"
