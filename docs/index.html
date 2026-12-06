@@ -423,27 +423,45 @@
 
     <section class="block" id="whats-new">
       <div class="wrap">
-        <div class="eyebrow">New in Galaxy Code</div>
-        <h2>Keep the whole task in view.</h2>
-        <p class="sub">Give an agent the right context, follow its progress across windows, and jump back into any part of the work.</p>
+        <div class="eyebrow">New in Galaxy Code 2.0</div>
+        <h2>Delegate the work. Keep the whole task in view.</h2>
+        <p class="sub">Split a request across subagents, step into any of them, and approve what they do in plain language.</p>
         <div class="new-grid">
-          <article class="new-card" style="--card-color: var(--blue)">
-            <span class="icon"><svg class="i"><use href="#i-grid"/></svg></span>
-            <span class="label">App Context</span>
-            <h3>Show the app you're working in.</h3>
-            <p>Attach a window as context so the agent can see the screen you mean, along with your request.</p>
-          </article>
           <article class="new-card" style="--card-color: var(--purple)">
+            <span class="icon"><svg class="i"><use href="#i-grid"/></svg></span>
+            <span class="label">Multitask</span>
+            <h3>Hand a request to a team.</h3>
+            <p>Turn on Multitask and the main agent only coordinates: it starts one subagent per task, all in parallel, and reports as each one finishes.</p>
+          </article>
+          <article class="new-card" style="--card-color: var(--blue)">
             <span class="icon"><svg class="i"><use href="#i-panel-right"/></svg></span>
-            <span class="label">Live activity</span>
-            <h3>Watch computer work unfold.</h3>
-            <p>On macOS, supported agents can work in other apps in the background. A live window view follows their activity.</p>
+            <span class="label">Subagent tabs</span>
+            <h3>Open any subagent as a tab.</h3>
+            <p>Each subagent gets the full chat view and its own message box. Tabs stay open until you close them, and a stop button ends just that subagent.</p>
           </article>
           <article class="new-card" style="--card-color: var(--green)">
+            <span class="icon"><svg class="i"><use href="#i-sliders"/></svg></span>
+            <span class="label">Per-subagent settings</span>
+            <h3>Pick a model for each one.</h3>
+            <p>Model, effort, speed, permissions and Ultra chosen in a subagent's message box apply to that subagent only.</p>
+          </article>
+          <article class="new-card" style="--card-color: var(--amber)">
+            <span class="icon"><svg class="i"><use href="#i-shield-alert"/></svg></span>
+            <span class="label">Plain approvals</span>
+            <h3>No raw JSON, anywhere.</h3>
+            <p>Approvals, tool calls and browser steps read as short sentences. Reading files inside your project never asks for approval.</p>
+          </article>
+          <article class="new-card" style="--card-color: var(--blue)">
+            <span class="icon"><svg class="i"><use href="#i-globe"/></svg></span>
+            <span class="label">Background browser</span>
+            <h3>Agents browse while you work.</h3>
+            <p>Browser tabs keep running in the background with a live preview under the chat overview, and Cmd+R no longer leaves a stray page behind.</p>
+          </article>
+          <article class="new-card" style="--card-color: var(--purple)">
             <span class="icon"><svg class="i"><use href="#i-msg-diff"/></svg></span>
-            <span class="label">Chat overview</span>
-            <h3>Find the moving pieces fast.</h3>
-            <p>Open the current chat's changes, browser tabs, terminals, and subagents from one compact overview.</p>
+            <span class="label">Running now</span>
+            <h3>The agent always knows what's running.</h3>
+            <p>Running subagents and background terminals are listed for the agent on every step, so it never starts a duplicate. Choose the status bar wording in Settings.</p>
           </article>
         </div>
       </div>
@@ -463,7 +481,7 @@
           <div class="feat">
             <svg class="i"><use href="#i-grid"/></svg>
             <h3>Multiple agents</h3>
-            <p>Use the built-in Galaxy agent, Claude Code, Codex, and ACP agents from one place.</p>
+            <p>Use the built-in Galaxy agent, Claude Code, Codex, and ACP agents from one place, and split work across subagents with Multitask.</p>
           </div>
           <div class="feat">
             <svg class="i"><use href="#i-git-compare"/></svg>
@@ -478,7 +496,7 @@
           <div class="feat">
             <svg class="i"><use href="#i-shield-alert"/></svg>
             <h3>Execution controls</h3>
-            <p>Queue follow-ups mid-run, inspect tool activity, and manage approvals and permission modes.</p>
+            <p>Queue follow-ups mid-run, stop a single subagent, and manage approvals and permission modes. Plain-language approvals, no raw JSON.</p>
           </div>
           <div class="feat">
             <svg class="i"><use href="#i-sliders"/></svg>
@@ -542,7 +560,7 @@
       <div class="wrap">
         <div class="eyebrow">Permissions</div>
         <h2>You decide how much the agent can do.</h2>
-        <p class="sub">Pick a permission mode per chat. When an action needs you, the approval takes the composer's place until you answer.</p>
+        <p class="sub">Pick a permission mode per chat, or per subagent. When an action needs you, the approval takes the composer's place until you answer. Reading files inside the project never asks.</p>
         <div class="perm">
           <div>
             <div class="label">Permission mode</div>
@@ -562,7 +580,6 @@
                   <div class="q">Allow this action?</div>
                   <div class="what">Run git push origin fix/checkout-flake</div>
                   <p class="why">Pushing publishes commits to a shared remote.</p>
-                  <div class="det"><span>git push origin fix/checkout-flake</span><svg class="i" style="font-size:12px"><use href="#i-chevron-down"/></svg></div>
                 </div>
               </div>
               <div class="btns">
