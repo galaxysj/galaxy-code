@@ -1331,7 +1331,7 @@ export function Composer({ centered, edit, footer, agent }: { centered?: boolean
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
         className={cn(
-          'composer-swap light-surface relative rounded-2xl border border-line bg-white',
+          'composer-swap relative rounded-2xl border border-line bg-elev',
           compact && 'composer-compact',
           dragging && 'shadow-[0_0_0_2px_var(--blue)]!'
         )}
@@ -1643,7 +1643,7 @@ function ChatError({ message, onDismiss }: { message: string; onDismiss: () => v
 
 /** Round chips above the box mid-chat: Continue after a stopped turn, and Commit while the folder has uncommitted changes. */
 /** The suggestion bubbles above the message box. */
-const SUGGESTION_CHIP = 'light-surface flex h-[26px] min-w-0 items-center gap-1.5 rounded-full border border-line bg-white px-2.5 text-[12.5px] text-fg transition-colors hover:bg-hover'
+const SUGGESTION_CHIP = 'flex h-[26px] min-w-0 items-center gap-1.5 rounded-full border border-line bg-elev px-2.5 text-[12.5px] text-fg transition-colors hover:bg-hover'
 
 function ChatChips({ chat, items }: { chat: Chat; items: Item[] | undefined }): ReactNode {
   const cwd = useStore((s) => chat.worktree?.path ?? s.projects.find((entry) => entry.id === chat.projectId)?.path)
