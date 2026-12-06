@@ -220,6 +220,10 @@
     h1 .dim { color: var(--fg-subtle); }
     .lede { margin: 24px auto 0; max-width: 650px; font-size: 18px; color: var(--fg-muted); }
     .cta { margin-top: 32px; display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+    .dl-note { display: none; max-width: 520px; margin: 16px auto 0; padding: 14px 16px; text-align: left; font-size: 13px; line-height: 1.55; color: var(--fg-muted); background: var(--bg-elev); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25); }
+    .dl-note.open { display: block; }
+    .dl-note b { color: var(--fg); font-weight: 600; }
+    .dl-note .code { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; padding: 8px 10px; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--fg); }
     .hint { margin-top: 14px; font-size: 13px; color: var(--fg-subtle); }
 
     /* The live demo uses the application's actual React renderer. */
@@ -413,6 +417,10 @@
             Download for macOS
           </a>
           <a class="btn" href="https://github.com/galaxysj/galaxy-code">View on GitHub</a>
+        </div>
+        <div class="dl-note" id="dl-note" role="status">
+          <b>Galaxy Code isn't code-signed yet.</b> macOS may refuse to open it after you install. If it won't launch, run this in Terminal:
+          <div class="code"><span>xattr -cr "/Applications/Galaxy Code.app"</span><button class="copy" type="button" data-copy="xattr -cr &quot;/Applications/Galaxy Code.app&quot;">Copy</button></div>
         </div>
         <p class="hint" id="download-info">Latest available download on GitHub &middot; MIT licensed</p>
       </div>
@@ -726,6 +734,9 @@
         document.getElementById('download-info').textContent = ['Latest download: ' + release.tag_name, arch, size, release.prerelease ? 'Pre-release' : null].filter(Boolean).join(' \u00b7 ')
       })
       .catch(function () {})
+    document.getElementById('download').addEventListener('click', function () {
+      document.getElementById('dl-note').classList.add('open')
+    })
     function isPkg(asset) { return /\.pkg$/i.test(asset.name) }
     function isDmg(asset) { return /\.dmg$/i.test(asset.name) }
     function isInstaller(asset) { return isPkg(asset) || isDmg(asset) }
