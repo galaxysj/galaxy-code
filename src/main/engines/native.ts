@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import type { Attachment, Effort, FileDiff, ToolItem } from '@shared/types'
-import { buildSystemPrompt, gatherContext } from '../agent/prompt'
+import { buildSystemPrompt, gatherContext, runningNowBlock } from '../agent/prompt'
 import { TurnWriter, type Session, type Turn } from '../agent/session'
 import {
   complete,
@@ -226,13 +226,15 @@ async function loop(options: LoopOptions): Promise<string> {
   for (let step = 0; step < options.maxSteps; step++) {
     if (signal.aborted) break
     for (const message of session.team?.read(session.agentId) ?? []) {
-      options.messages.push({ role: 'user', content: `Message from agent ${message.from}:\n${message.text}` })
+      options.messages.push({ role: 'user', content: message.from === 'user' ? `Message from the user:\n${message.text}` : `Message from agent ${message.from}:\n${message.text}` })
     }
 
+    // What runs in the chat is read again on every step, so a subagent or terminal that started or ended a moment ago is known to the next request.
+    const live = session.agentId === 'main' ? runningNowBlock(session) : ''
     const previews = toolPreviews(session, env, tools)
     const result = await streamChat({
       model: turn.model.id,
-      messages: [{ role: 'system', content: options.system }, ...options.messages],
+      messages: [{ role: 'system', content: live ? `${options.system}\n\n${live}` : options.system }, ...options.messages],
       tools: specs,
       effort: options.effort,
       fast: turn.fast && turn.model.fastMode,
@@ -351,20 +353,31 @@ export async function runNative(session: Session, turn: Turn): Promise<void> {
     session,
     cwd: ctx.cwd,
     signal: turn.signal,
-    permissionMode: turn.permissionMode,
+    // Read on every use: a subagent's permission mode can be changed while it runs.
+    get permissionMode() { return turn.permissionMode },
     skills: ctx.skills
   }
   if (session.team) env.spawnSubagent = (request) => session.team!.spawn(request, session)
 
+  // Multitask hands main only the subagent tools and Ask, so it can only delegate.
+  const tools = turn.mode ? toolsForMode(turn.mode) : session.agentId !== 'main' && session.subagentType === 'explore' ? toolsForSubagent('explore') : [...(session.agentId === 'main' ? ALL_TOOLS : toolsForSubagent('general')), ...mcpTools()]
+  const sizes = { rules: 0, skills: 0, training: 0 }
+  const system = buildSystemPrompt(ctx, turn.mentions, sizes)
+  if (session.agentId === 'main') {
+    const mcp = new Set(mcpTools().map((tool) => tool.name))
+    const tokens = (chars: number): number => Math.ceil(chars / 4)
+    const size = (list: ToolDef[]): number => tokens(list.reduce((sum, tool) => sum + tool.name.length + tool.description.length + JSON.stringify(tool.parameters).length, 0))
+    const breakdown = { system: tokens(system.length - sizes.rules - sizes.skills - sizes.training), training: tokens(sizes.training), rules: tokens(sizes.rules), skills: tokens(sizes.skills), mcp: size(tools.filter((tool) => mcp.has(tool.name))), subagents: size(tools.filter((tool) => tool.name === 'Agent')), tools: size(tools.filter((tool) => !mcp.has(tool.name) && tool.name !== 'Agent')) }
+    session.patchChat({ usage: { ...session.chat.usage, contextBreakdown: breakdown } })
+  }
   const writer = new TurnWriter(session)
   try {
     await loop({
       session,
       turn,
-      system: buildSystemPrompt(ctx, turn.mentions),
+      system,
       messages: history,
-      // Multitask keeps every tool; its system prompt limits main to delegating.
-      tools: turn.mode === 'ask' || turn.mode === 'plan' ? toolsForMode(turn.mode) : session.agentId !== 'main' && session.subagentType === 'explore' ? toolsForSubagent('explore') : [...(session.agentId === 'main' ? ALL_TOOLS : toolsForSubagent('general')), ...mcpTools()],
+      tools,
       env,
       writer,
       effort: turn.effort,

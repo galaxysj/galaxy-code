@@ -6,9 +6,9 @@ import { cn } from '../lib/utils'
 import { Button, Modal, Popover } from './ui'
 
 /** A row of the chat menu: a quiet 30px line with an icon, a label and an optional chevron for a submenu. */
-function ChatMenuRow({ icon, label, chevron, onClick }: { icon?: ReactNode; label: string; chevron?: boolean; onClick(): void }): ReactNode {
+export function ChatMenuRow({ icon, label, chevron, disabled, onClick }: { icon?: ReactNode; label: string; chevron?: boolean; disabled?: boolean; onClick(): void }): ReactNode {
   return (
-    <button type="button" onClick={onClick} className="flex h-[30px] w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] text-fg transition-colors hover:bg-hover">
+    <button type="button" disabled={disabled} onClick={onClick} className="flex h-[30px] w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] text-fg transition-colors hover:bg-hover disabled:pointer-events-none disabled:opacity-40">
       {icon && <span className="flex w-4 shrink-0 justify-center text-muted">{icon}</span>}
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {chevron !== undefined && <ChevronRight size={14} className={cn('shrink-0 text-subtle transition-transform', chevron && 'rotate-90')} />}
@@ -16,7 +16,7 @@ function ChatMenuRow({ icon, label, chevron, onClick }: { icon?: ReactNode; labe
   )
 }
 
-function ChatMenuDivider(): ReactNode {
+export function ChatMenuDivider(): ReactNode {
   return <div className="mx-2.5 my-1.5 border-t border-line" />
 }
 

@@ -18,7 +18,10 @@ export function linkedFile(href: string, root?: string | null): { path: string; 
 
 /** Opens a web link where Settings says to, or in the other browser when Option is held. */
 export async function openLink(url: string, event?: { altKey?: boolean }): Promise<void> {
-  const external = (useStore.getState().settings.browserOpenLinks === 'default') !== !!event?.altKey
+  const settings = useStore.getState().settings
+  const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|[^\/]+\.localhost)(:|\/|$)/i.test(url)
+  const builtIn = local ? settings.browserOpenLocalLinks !== false : settings.browserOpenLinks !== 'default'
+  const external = !builtIn !== !!event?.altKey
   if (external || !/^https?:/i.test(url)) {
     await window.galaxy.files.openExternal(url)
     return

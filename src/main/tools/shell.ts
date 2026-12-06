@@ -4,7 +4,7 @@ import { mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { commandPrefix } from '../agent/approval'
-import { newId, oneLine, truncateMiddle } from '../util'
+import { displayPath, exists, newId, oneLine, resolvePath, truncateEnd, truncateMiddle } from '../util'
 import { bool, num, str, ToolInputError, type ToolDef } from './types'
 
 const DEFAULT_TIMEOUT_S = 120
@@ -26,6 +26,8 @@ interface Shell {
   exited: boolean
   chatId: string
   itemId: string
+  /** Set when the user stopped it from its card, so the agent is told. */
+  stoppedByUser?: boolean
   /** Called with output while someone is waiting on it. */
   listeners: Set<(text: string) => void>
 }
@@ -84,10 +86,15 @@ export function listShells(chatId: string): { id: string; name: string; log: str
   return [...shells.values()].filter((shell) => shell.chatId === chatId).map((shell) => ({ id: shell.id, name: shell.name, log: shell.log, exited: shell.exited, code: shell.code }))
 }
 
-/** Stops one of this chat's background commands, or all of them when no id is given. Output already written stays readable. */
-export function stopShells(chatId: string, id?: string): void {
+/** Stops one of this chat's commands, by shell ID or by the tool call that started it, or all of them when no id is given. Output already written stays readable. */
+export function stopShells(chatId: string, id?: string, byUser = false): void {
   for (const shell of shells.values()) {
-    if (shell.chatId === chatId && (!id || shell.id === id) && !shell.exited) killTree(shell.child)
+    if (shell.chatId === chatId && (!id || shell.id === id || shell.itemId === id) && !shell.exited) {
+      if (byUser) shell.stoppedByUser = true
+      killTree(shell.child)
+      // The wrapper traps TERM and the program runs in its own terminal session, so a stop that has not landed is forced shortly after.
+      setTimeout(() => { if (!shell.exited) killTree(shell.child, 'SIGKILL') }, 300)
+    }
   }
 }
 
@@ -201,7 +208,7 @@ export const bashTool: ToolDef = {
   name: 'Bash',
   kind: 'bash',
   description:
-    `Run a shell command in the working directory and return its combined stdout and stderr. Each call starts a fresh shell, so use absolute paths or chain with && rather than relying on an earlier cd. The command's stdin stays open, so it can take input. If it is still running after \`timeout\` seconds (default ${DEFAULT_TIMEOUT_S}, maximum ${MAX_TIMEOUT_S}), it keeps running in the background and the call returns its output so far, a shell ID and a log file you can Read. For servers, watchers and other processes that do not exit, set \`run_in_background\`: the call returns after ${BACKGROUND_WAIT_MS / 1000} seconds with the first output. To answer a prompt, pass \`shell_id\` and \`input\`; to stop it, pass \`shell_id\` and \`stop\`. Prefer Read, Grep, Glob and List over cat, grep, find and ls.`,
+    `Run a shell command in the working directory and return its combined stdout and stderr. Each call starts a fresh shell, so use absolute paths or chain with && rather than relying on an earlier cd. The command's stdin stays open, so it can take input. If it is still running after \`timeout\` seconds (default ${DEFAULT_TIMEOUT_S}, maximum ${MAX_TIMEOUT_S}), it keeps running in the background and the call returns its output so far, a shell ID and a log file you can Read. For servers, watchers and other processes that do not exit, set \`run_in_background\`, the only way to run a command in the background. Never background a command any other way: no nohup, no trailing &, no setsid, disown, screen, tmux or launchctl; such a process escapes the app, which can neither show its output nor stop it. With \`run_in_background\` the call returns after ${BACKGROUND_WAIT_MS / 1000} seconds with the first output. To answer a prompt, pass \`shell_id\` and \`input\`; to stop it, pass \`shell_id\` and \`stop\`. Prefer Read, Grep, Glob and List over cat, grep, find and ls.`,
   parameters: {
     type: 'object',
     properties: {
@@ -305,8 +312,91 @@ export const bashTool: ToolDef = {
     // The log keeps everything the shortened copy leaves out.
     if (trimmed.length > MAX_OUTPUT) notes.push(`[cut after ${OUTPUT_PREVIEW} of ${trimmed.length} characters; the full output is saved to ${shell.log}. This result is incomplete. Unless what you were looking for is already in the part above, your next step must be Read on that file, before you answer, summarize or call any other tool. Do not tell the user the output was cut or ask them to narrow it; read the file.]`)
     if (ctx.signal.aborted) notes.push('[stopped by user]')
+    else if (shell.stoppedByUser) notes.push('[the user stopped this command before it finished]')
     else if (code !== 0 && code !== null) notes.push(`[exit code ${code}]`)
     const text = [body, ...notes].filter(Boolean).join('\n') || '[no output]'
     return { text, display: body, isError: code !== 0 && code !== null, meta: { exitCode: code } }
+  }
+}
+
+/** Waits for a background command to finish, or for its output to settle, instead of polling its log. */
+export const awaitShellTool: ToolDef = {
+  name: 'AwaitShell',
+  kind: 'wait',
+  description: 'Wait for a background command (a shell_id such as shell-3 from Bash) to exit, up to timeout seconds (default 30, at most 600), then return the end of its output and its exit code. Set pattern to stop as soon as the output matches that regular expression, such as a server\'s "ready" line.',
+  parameters: {
+    type: 'object',
+    properties: {
+      shell_id: { type: 'string' },
+      timeout: { type: 'number', description: 'Seconds to wait, at most 600.' },
+      pattern: { type: 'string', description: 'Stop waiting once the output matches this regular expression.' }
+    },
+    required: ['shell_id']
+  },
+  present(input) {
+    return { title: `Waited for ${str(input, 'shell_id') ?? 'command'}` }
+  },
+  async execute(input, ctx) {
+    const id = str(input, 'shell_id', true)
+    if (!hasShell(id)) throw new ToolInputError(`No background command ${id}.`)
+    const timeoutMs = Math.min(600, Math.max(1, num(input, 'timeout') ?? 30)) * 1000
+    const pattern = str(input, 'pattern')
+    const match = pattern ? new RegExp(pattern, 'm') : null
+    const settled = (): boolean => {
+      const info = shellInfo(id)
+      return !info || info.exited || (!!match && match.test(info.tail))
+    }
+    if (!settled()) {
+      await new Promise<void>((resolve) => {
+        let stop = (): void => {}
+        const done = (): void => { clearTimeout(timer); stop(); ctx.signal.removeEventListener('abort', done); resolve() }
+        const timer = setTimeout(done, timeoutMs)
+        stop = watchShell(id, () => { if (settled()) done() })
+        ctx.signal.addEventListener('abort', done, { once: true })
+      })
+    }
+    const info = shellInfo(id)
+    if (!info) return { text: `${id} is gone.` }
+    const state = info.exited ? `exited with code ${info.code}` : match?.test(info.tail) ? 'is still running; the output matched the pattern' : `is still running after ${timeoutMs / 1000}s`
+    return { text: `${id} (${info.name}) ${state}.\n\n${truncateEnd(info.tail, 4000)}`, display: info.tail }
+  }
+}
+
+function git(args: string[], cwd: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('git', args, { cwd })
+    let output = ''
+    child.stdout.on('data', (chunk) => { output += chunk })
+    child.stderr.on('data', (chunk) => { output += chunk })
+    child.on('error', reject)
+    child.on('close', (code) => (code === 0 ? resolve(output.trim()) : reject(new Error(output.trim() || `git exited with code ${code}`))))
+  })
+}
+
+/** Starts a local git repository, with no remote. */
+export const createRepoTool: ToolDef = {
+  name: 'CreateRepo',
+  kind: 'other',
+  description: 'Create a local git repository: runs git init in a folder (the working directory by default), creating the folder if needed, with an optional first branch name. It sets up no remote and pushes nothing.',
+  parameters: {
+    type: 'object',
+    properties: {
+      path: { type: 'string', description: 'Folder for the repository. Defaults to the working directory.' },
+      branch: { type: 'string', description: 'Name of the first branch, such as main.' }
+    }
+  },
+  present(input, ctx) {
+    return { title: 'Created git repository', detail: displayPath(resolvePath(str(input, 'path') ?? '.', ctx.cwd)) }
+  },
+  approval(input, ctx) {
+    return { action: { tool: 'CreateRepo', path: resolvePath(str(input, 'path') ?? '.', ctx.cwd), working_directory: ctx.cwd } }
+  },
+  async execute(input, ctx) {
+    const path = resolvePath(str(input, 'path') ?? '.', ctx.cwd)
+    if (await exists(join(path, '.git'))) return { text: `${path} is already a git repository.` }
+    await mkdir(path, { recursive: true })
+    const branch = str(input, 'branch')
+    const output = await git(['init', ...(branch ? ['-b', branch] : [])], path)
+    return { text: output || `Initialized a git repository in ${path}.` }
   }
 }

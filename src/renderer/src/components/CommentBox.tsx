@@ -1,4 +1,3 @@
-import { MessageSquarePlus } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { addComment, markPending, requestSend } from '../lib/comments'
@@ -78,6 +77,8 @@ export interface SelectionPoint {
   y: number
   quote: string
   detail?: string
+  /** Offered as Edit next to Comment: rewrites the selection with an instruction. */
+  edit?(): void
 }
 
 export function CommentFloat({ point, source, onClose }: { point: SelectionPoint; source: string; onClose(): void }): ReactNode {
@@ -89,18 +90,20 @@ export function CommentFloat({ point, source, onClose }: { point: SelectionPoint
     return () => markPending(null)
   }, [open, point.range])
   if (open) return <CommentBox x={point.x} y={point.y + 6} title={point.quote.replace(/\s+/g, ' ').slice(0, 80)} onClose={onClose} onSubmit={(note) => { markPending(null); addComment({ source, detail: point.detail, quote: point.quote, note }, point.range) }} />
+  const action = 'flex h-full items-center px-2.5 text-fg transition-colors hover:bg-hover'
   return createPortal(
-    <button
-      type="button"
-      title="Comment on the selection"
+    <div
       onMouseDown={(event) => event.preventDefault()}
       onMouseUp={(event) => event.stopPropagation()}
-      onClick={() => setOpen(true)}
-      className="pop-in fixed z-[60] flex h-7 items-center gap-1.5 rounded-lg border border-line bg-elev px-2 text-[12px] text-fg shadow-[0_4px_16px_rgba(0,0,0,0.12)] hover:bg-[linear-gradient(var(--bg-hover),var(--bg-hover))]"
-      style={{ left: Math.max(8, Math.min(point.x, window.innerWidth - 100)), top: Math.min(point.y + 6, window.innerHeight - 40) }}
+      className="pop-in fixed z-[60] flex h-7 items-stretch overflow-hidden rounded-lg border border-line bg-elev text-[12px] shadow-[0_4px_16px_rgba(0,0,0,0.12)]"
+      style={{ left: Math.max(8, Math.min(point.x, window.innerWidth - (point.edit ? 140 : 100))), top: Math.min(point.y + 6, window.innerHeight - 40) }}
     >
-      <MessageSquarePlus size={13} /> Comment
-    </button>,
+      <button type="button" title="Comment on the selection" onClick={() => setOpen(true)} className={action}>Comment</button>
+      {point.edit && <>
+        <span className="my-1.5 w-px bg-line" />
+        <button type="button" title="Edit the selection with an instruction (⌘I)" onClick={() => { point.edit?.(); onClose() }} className={action}>Edit</button>
+      </>}
+    </div>,
     document.body
   )
 }

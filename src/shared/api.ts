@@ -1,6 +1,6 @@
 import type { ProviderId } from './catalog'
 import type {
-  PagePromptInput, PagePromptAnswer,
+  Effort, AgentRunPatch, PagePromptInput, PagePromptAnswer,
   AccountId,
   AnalyticsRow,
   UsageReport,
@@ -103,6 +103,10 @@ export interface GalaxyApi {
     remove(id: string): Promise<void>
     pickFolder(): Promise<string | null>
     git(id: string): Promise<GitInfo>
+    /** Local branches, the checked-out one first. */
+    branches(id: string): Promise<{ current: string | null; branches: string[] }>
+    /** Checks out `branch`, creating it from the current commit when `create`. Returns the branch name. */
+    switchBranch(id: string, branch: string, create: boolean): Promise<string>
     reveal(id: string): Promise<void>
   }
 
@@ -129,6 +133,11 @@ export interface GalaxyApi {
     promptInput(chatId: string, itemId: string, index: number, input: PagePromptInput): Promise<void>
     /** Resumes the agent after the user used a tab it handed over. */
     continueControl(chatId: string, itemId: string): Promise<void>
+    /** Sends the user's message to a running subagent. Resolves false when it has finished. */
+    tellAgent(chatId: string, agentId: string, text: string): Promise<boolean>
+    /** Stops one running subagent and the ones it started; the others keep going. */
+    stopAgent(chatId: string, agentId: string): Promise<boolean>
+    setAgentRun(chatId: string, agentId: string, patch: AgentRunPatch): Promise<boolean>
     approve(chatId: string, approvalId: string, decision: 'allow' | 'allow-session' | 'deny', note?: string): Promise<void>
     answer(chatId: string, itemId: string, answers: Record<string, string> | null): Promise<void>
     unqueue(chatId: string, messageId: string): Promise<void>
@@ -175,6 +184,8 @@ export interface GalaxyApi {
 
   editor: {
     complete(request: { path: string; prefix: string; suffix: string; related?: string; edits?: string }): Promise<{ text: string; offset: number; next: string | null }>
+    autoImports(request: { path: string; content: string; inserted: string; python: boolean }): Promise<string[]>
+    findInProject(path: string, snippet: string, word?: boolean): Promise<{ path: string; line: number } | null>
     suggestEdit(request: { path: string; text: string; offset: number; related?: string; edits?: string }): Promise<{ startLine: number; endLine: number; text: string } | null>
     inlineEdit(request: { path: string; before: string; selection: string; after: string; instruction: string; modelId: string; requestId: string }): Promise<string>
     cancelInlineEdit(requestId: string): Promise<void>
@@ -208,6 +219,7 @@ export interface GalaxyApi {
     clearData(kind: BrowserDataKind): Promise<void>
     /** Opens a window of the separate Google Chrome profile agents use. */
     openChrome(): Promise<void>
+    diagnose(): Promise<{ host: string; ok: boolean; ms: number; error?: string }[]>
     /** The tabs open in that Chrome; empty while it is closed. */
     chromeTabs(): Promise<{ id: string; title: string; url: string; favicon: string }[]>
     focusChromeTab(id: string): Promise<void>

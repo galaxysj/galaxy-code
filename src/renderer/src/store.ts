@@ -27,12 +27,13 @@ import {
   type SkillInfo,
   type Subscription,
   type UiEvent,
-  type WorkspaceMode
+  type WorkspaceMode,
+  type AgentRunPatch
 } from '@shared/types'
 import type { ComposerComment } from './lib/comments'
 import { pageHost } from './lib/utils'
 
-export type SettingsSection = 'general' | 'models' | 'providers' | 'subscriptions' | 'usage' | 'customize' | 'browser' | 'computer' | 'appContext'
+export type SettingsSection = 'general' | 'models' | 'providers' | 'subscriptions' | 'usage' | 'customize' | 'browser' | 'computer' | 'appContext' | 'ai'
 
 export interface Draft {
   projectId: string | null
@@ -64,8 +65,15 @@ export interface ChatPanel {
   panelTabs: PanelTab[]
   panelTab: string
   panelOpen: boolean
+  /** The side panel fills the window, hiding the chat. */
+  panelMaximized: boolean
+  /** While maximized, the chat itself is the selected tab. */
+  chatTabActive: boolean
   /** The subagent open in the main area, by its agent item id; null shows the chat itself. */
   mainAgent: string | null
+  /** Subagent tabs the user has opened and not closed; they stay while the chat or another subagent is in view. */
+  openAgents: string[]
+  agentRuns: Record<string, AgentRun>
   openFiles: OpenFile[]
 }
 
@@ -90,6 +98,7 @@ export interface OpenFile {
 /** A terminal tab, or text selected in it, to mention in the composer. */
 export type QueuedMention =
   | { kind: 'terminal'; name: string; tabId: string; cwd: string; selection?: string }
+  | { kind: 'file'; name: string; path: string }
   /** `text` follows the mention in the message. */
   | { kind: 'skill'; skill: SkillInfo; text: string }
 
@@ -102,7 +111,7 @@ export type PanelTab = (
   | { id: string; type: 'agent'; title: string; agentId: string; chatId: string; root: string | null }
   | { id: string; type: 'side'; title: string; chatId: string; root: string | null }
   | { id: string; type: 'artifacts'; title: string; chatId: string }
-  | { id: string; type: 'files'; title: string; projectId: string; chatId: string | null; root: string }
+  | { id: string; type: 'files'; title: string; projectId: string; chatId: string | null; root: string; /** The file the tab shows, which names the tab. */ path?: string }
 ) & { pinned?: boolean; customTitle?: string; nonce?: number }
 
 interface Prefs {
@@ -287,11 +296,17 @@ interface State {
   /** Opens a throwaway chat in the panel, with the current chat's model and folder. Sends `text` first when given. */
   openSideChat(text?: string, sourceChatId?: string): Promise<void>
   createPanelTab(type: 'browser' | 'file' | 'terminal' | 'review', cwd: string | null, replaceId?: string, afterId?: string): Promise<void>
-  updatePanelTab(id: string, patch: { pinned?: boolean; customTitle?: string; nonce?: number }): void
+  updatePanelTab(id: string, patch: { pinned?: boolean; customTitle?: string; nonce?: number; path?: string }): void
   movePanelTab(id: string, direction: -1 | 1): void
+  /** Moves a tab to another place in the strip, within its own group (pinned or not). */
+  reorderPanelTab(id: string, before: string | null): void
   duplicatePanelTab(id: string): Promise<void>
   reloadPanelTab(id: string): Promise<void>
   openAgent(chatId: string, agentId: string, title: string, root: string | null): void
+  closeAgent(agentId: string): void
+  /** Picks a model, effort or speed for one subagent only; its running turn takes it from the next step. */
+  setAgentRun(chatId: string, agentId: string, patch: AgentRun): void
+  pickAgentSubscription(chatId: string, agentId: string, subscription: Subscription): void
   setPanel(open: boolean, tab?: string): void
   setComposerText(key: string, text: string): void
   setComposerAttachments(key: string, attachments: Attachment[]): void
@@ -568,8 +583,12 @@ export const useStore = create<State>((set, get) => {
 
     sidebarOpen: true,
     overviewOpen: false,
+    panelMaximized: false,
+    chatTabActive: false,
     panelOpen: false,
     mainAgent: null,
+    openAgents: [],
+    agentRuns: {},
     panelTab: '',
     panelTabs: [],
     closingSideTab: null,
@@ -698,6 +717,16 @@ export const useStore = create<State>((set, get) => {
       const matching = models.find((model) => model.name === current?.name)
       const model = current?.enabled && current.subscription === subscription ? current : remembered ?? matching ?? models[0]
       if (model) s.pickModel(model.key, id)
+    },
+
+    pickAgentSubscription(chatId, agentId, subscription) {
+      const s = get()
+      if (!availableSubscriptions(s.settings, s.accountStatuses).includes(subscription)) return
+      const models = s.models.filter((model) => model.enabled && model.subscription === subscription)
+      const source = s.chats[chatId]
+      const current = findModel(s.models, s.agentRuns[agentId]?.modelKey ?? source?.modelKey)
+      const model = current?.enabled && current.subscription === subscription ? current : models.find((entry) => entry.key === prefs.models[subscription]) ?? models.find((entry) => entry.name === current?.name) ?? models[0]
+      if (model) get().setAgentRun(chatId, agentId, { modelKey: model.key, effort: null })
     },
 
     refreshAccounts() {
@@ -931,6 +960,21 @@ export const useStore = create<State>((set, get) => {
     updatePanelTab(id, patch) {
       set((s) => ({ panelTabs: s.panelTabs.map((tab) => tab.id === id ? { ...tab, ...patch } : tab).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned)) }))
     },
+    reorderPanelTab(id, before) {
+      set((s) => {
+        const moving = s.panelTabs.find((tab) => tab.id === id)
+        if (!moving || id === before) return s
+        const rest = s.panelTabs.filter((tab) => tab.id !== id)
+        let at = before ? rest.findIndex((tab) => tab.id === before) : rest.length
+        if (at < 0) return s
+        // Pinned tabs stay ahead of the others.
+        const firstLoose = rest.findIndex((tab) => !tab.pinned)
+        const boundary = firstLoose === -1 ? rest.length : firstLoose
+        at = moving.pinned ? Math.min(at, boundary) : Math.max(at, boundary)
+        rest.splice(at, 0, moving)
+        return { panelTabs: rest }
+      })
+    },
     movePanelTab(id, direction) {
       set((s) => {
         const tabs = s.panelTabs.slice()
@@ -1007,7 +1051,16 @@ export const useStore = create<State>((set, get) => {
       // Subagents open in the main area as a tab beside the chat's title, not in the side panel.
       void title
       void root
-      set({ mainAgent: agentId, activeChatId: chatId })
+      set((s) => ({ mainAgent: agentId, activeChatId: chatId, openAgents: s.openAgents.includes(agentId) ? s.openAgents : [...s.openAgents, agentId] }))
+    },
+
+    setAgentRun(chatId, agentId, patch) {
+      set((s) => ({ agentRuns: { ...s.agentRuns, [agentId]: { ...s.agentRuns[agentId], ...patch } } }))
+      void window.galaxy.chats.setAgentRun(chatId, agentId, patch)
+    },
+
+    closeAgent(agentId) {
+      set((s) => ({ openAgents: s.openAgents.filter((id) => id !== agentId), mainAgent: s.mainAgent === agentId ? null : s.mainAgent }))
     },
 
     setPanel(open, tab) {
@@ -1020,7 +1073,7 @@ export const useStore = create<State>((set, get) => {
         }
         return
       }
-      set((s) => ({ panelOpen: open, panelTab: tab ?? s.panelTab }))
+      set((s) => ({ panelOpen: open, panelTab: tab ?? s.panelTab, chatTabActive: tab ? false : s.chatTabActive }))
     },
 
     setComposerText(key, text) {
@@ -1060,6 +1113,12 @@ export const useStore = create<State>((set, get) => {
 /** Set around a side chat's timeline and message box so they act on that chat instead of the open one. */
 export const ChatScope = createContext<string | null>(null)
 
+/** Set around a subagent's message box so model, effort and speed picked there apply to that subagent only. */
+export const AgentScope = createContext<string | null>(null)
+
+/** Model, effort and speed chosen for single subagents, by agent id. They sit over the chat's own choices. */
+export type AgentRun = AgentRunPatch
+
 /** The chat the surrounding UI acts on: the scoped side chat, else the open chat. */
 export function useChatId(): string | null {
   const scoped = useContext(ChatScope)
@@ -1091,7 +1150,10 @@ export function useRunConfig(): {
   const models = useStore((s) => s.models)
   const settings = useStore((s) => s.settings)
   const statuses = useStore((s) => s.accountStatuses)
-  const source = chat ?? draft
+  const agentScope = useContext(AgentScope)
+  const agentRun = useStore((s) => (agentScope ? s.agentRuns[agentScope] : undefined))
+  const base = chat ?? draft
+  const source = agentRun ? { ...base, ...(agentRun.modelKey ? { modelKey: agentRun.modelKey } : {}), ...(agentRun.effort !== undefined ? { effort: agentRun.effort } : {}), ...(agentRun.fast !== undefined ? { fast: agentRun.fast } : {}), ...(agentRun.ultrafast !== undefined ? { ultrafast: agentRun.ultrafast } : {}), ...(agentRun.ultra !== undefined ? { ultra: agentRun.ultra } : {}), ...(agentRun.permissionMode ? { permissionMode: agentRun.permissionMode } : {}) } : base
   const secrets = useStore((s) => s.secrets)
   const creditsLocked = useStore((s) => s.creditsLocked)
   const picked = findModel(models, source.modelKey)

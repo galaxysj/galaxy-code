@@ -10,6 +10,7 @@ import { store } from '../store'
 import { makeDiff } from '../tools/diff'
 import { parseEditPatch, patchFiles, previewEditPatch } from '../tools/patch'
 import { errorMessage, resolvePath } from '../util'
+import { readsOnlyInProject } from './readOnlyCommand'
 import type { Session } from './session'
 
 export interface GateRequest {
@@ -179,6 +180,8 @@ export function commandPrefix(command: string): string {
  */
 export async function gate(session: Session, mode: PermissionMode, request: GateRequest): Promise<GateResult> {
   if (mode === 'full') return { allowed: true }
+  // Looking at files inside the project is never worth a question, whatever the mode.
+  if (request.kind === 'bash' && typeof request.action.command === 'string' && await readsOnlyInProject(request.action.command, await session.cwd()).catch(() => false)) return { allowed: true }
   if (mode === 'accept-edits' && await workspaceEdit(session, request)) return { allowed: true }
   if (session.isSessionAllowed(request.sessionKey)) return { allowed: true }
 

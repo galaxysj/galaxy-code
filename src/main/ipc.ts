@@ -24,7 +24,9 @@ import type {
   SendInput,
   Settings,
   UiEvent,
-  WorktreeMergeStrategy
+  WorktreeMergeStrategy,
+  Effort,
+  AgentRunPatch
 } from '@shared/types'
 import { manager } from './agent/manager'
 import { initReviewRepository, readReview, reviewCommits } from './services/review'
@@ -36,7 +38,7 @@ import { chromeBrowser } from './services/chromeBrowser'
 import { computer } from './services/computer'
 import { terminals } from './services/terminal'
 import { copyProjectEntries, createProjectEntry, listProjectFiles, renameProjectEntry, searchProjectFiles, trashProjectEntry } from './services/projectFiles'
-import { gitInfo, gitState, instantCommit, pushBranch } from './services/git'
+import { gitInfo, gitState, instantCommit, listBranches, pushBranch, switchBranch } from './services/git'
 import { disposeAccountWorkers } from './services/accountWorkers'
 import { mcp } from './services/mcp'
 import { creditsLocked, onCreditLock, signInWithOpenRouter, testKey, testProviderKey } from './services/openrouter'
@@ -45,6 +47,8 @@ import { cancelInlineEdit, completeCode, inlineEdit, saveFile, suggestEdit, term
 import { usageReport } from './services/usage'
 import { ensureSkillsDir, listSkills, projectSkillsDir, userSkillsDir } from './services/skills'
 import { store } from './store'
+import { REQUIRED_DOMAINS } from '@shared/catalog'
+import { autoImports, findInProject, type AutoImportRequest } from './services/autoImport'
 import { errorMessage, exists, expandHome, isImagePath, looksBinary, mimeOf, newId, run } from './util'
 
 type Handler = (...args: never[]) => unknown
@@ -313,6 +317,15 @@ export function registerIpc(getWindow: () => BrowserWindow | null, getWindows: (
       }
       return info
     },
+    'projects.branches': async (id: string) => {
+      const project = store.project(id)
+      return project ? listBranches(project.path) : { current: null, branches: [] }
+    },
+    'projects.switchBranch': async (id: string, branch: string, create: boolean) => {
+      const project = store.project(id)
+      if (!project) throw new Error('Choose a project first.')
+      return switchBranch(project.path, branch, create)
+    },
     'projects.reveal': (id: string) => {
       const project = store.project(id)
       if (project) void shell.openPath(project.path)
@@ -337,6 +350,9 @@ export function registerIpc(getWindow: () => BrowserWindow | null, getWindows: (
     'chats.remove': (chatId: string) => manager.remove(chatId),
     'chats.fork': (chatId: string) => manager.fork(chatId),
     'chats.markRead': (chatId: string) => manager.markRead(chatId),
+    'chats.stopAgent': (chatId: string, agentId: string) => manager.stopAgent(chatId, agentId),
+    'chats.tellAgent': (chatId: string, agentId: string, text: string) => manager.tellAgent(chatId, agentId, text),
+    'chats.setAgentRun': (chatId: string, agentId: string, patch: AgentRunPatch) => manager.setAgentRun(chatId, agentId, patch),
     'chats.approve': (chatId: string, approvalId: string, decision: 'allow' | 'allow-session' | 'deny', note?: string) =>
       manager.approve(chatId, approvalId, decision, note),
     'chats.answer': (chatId: string, itemId: string, answers: Record<string, string> | null) => manager.answer(chatId, itemId, answers),
@@ -380,7 +396,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null, getWindows: (
     'files.read': (path: string) => readFileView(path),
     'files.write': (path: string, content: string) => saveFile(path, content),
     'files.shells': (chatId: string) => listShells(chatId),
-    'files.stopShells': (chatId: string, id?: string) => stopShells(chatId, id),
+    'files.stopShells': (chatId: string, id?: string) => stopShells(chatId, id, true),
     'files.artifacts': async (chatId: string) => {
       const dir = join(homedir(), '.galaxy', chatId, 'artifacts')
       const names = (await readdir(dir, { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isFile()).map((entry) => entry.name)
@@ -397,6 +413,8 @@ export function registerIpc(getWindow: () => BrowserWindow | null, getWindows: (
       artifacts: (await readdir(join(homedir(), '.galaxy', chatId, 'artifacts'), { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isFile()).length
     }),
     'editor.complete': (request: CompletionRequest) => completeCode(request),
+    'editor.autoImports': (request: AutoImportRequest) => autoImports(request),
+    'editor.findInProject': (path: string, snippet: string, word?: boolean) => findInProject(path, snippet, word),
     'editor.suggestEdit': (request: EditSuggestionRequest) => suggestEdit(request),
     'editor.inlineEdit': (request: InlineEditRequest) => inlineEdit(request, (text) => emitUi({ type: 'inline-edit-delta', requestId: request.requestId, text })),
     'editor.cancelInlineEdit': (requestId: string) => cancelInlineEdit(requestId),
@@ -441,6 +459,15 @@ export function registerIpc(getWindow: () => BrowserWindow | null, getWindows: (
     'browser.cancelPick': (id?: string) => browser.cancelPick(id, requestWindow() ?? undefined),
     'browser.clearData': (kind: BrowserDataKind) => browser.clearData(kind),
     'browser.openChrome': () => chromeBrowser.open(),
+    'browser.diagnose': () => Promise.all(REQUIRED_DOMAINS.map(async (host) => {
+      const start = Date.now()
+      try {
+        await fetch(`https://${host}`, { method: 'HEAD', signal: AbortSignal.timeout(8000) })
+        return { host, ok: true, ms: Date.now() - start }
+      } catch (err) {
+        return { host, ok: false, ms: Date.now() - start, error: err instanceof Error ? err.message : String(err) }
+      }
+    })),
     'browser.chromeTabs': () => chromeBrowser.openTabs(),
     'browser.focusChromeTab': (id: string) => chromeBrowser.focus(String(id)),
     'browser.clearChromeData': () => chromeBrowser.clearProfile(),

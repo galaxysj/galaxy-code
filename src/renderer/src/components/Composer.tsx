@@ -31,21 +31,28 @@ import {
   Play,
   Square,
   SquareTerminal,
+  Search,
   Sparkles,
   X,
   FoldVertical,
-  Gauge
+  Gauge,
+  Minus,
+  Pencil,
+  Trash2,
+  CircleCheck,
+  CircleDashed,
+  CircleDot,
 } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from 'react'
-import type { AgentMode, Attachment, Chat, GitCommand, InstalledApp, Item, PermissionMode, ProjectFileEntry, PromptMentions, ResolvedModel, UsageReport, RevertedMessage, SkillInfo, ToolItem } from '@shared/types'
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from 'react'
+import type { AgentMode, Attachment, Chat, ContextBreakdown, GitCommand, InstalledApp, Item, PermissionMode, ProjectFileEntry, PromptMentions, ResolvedModel, UsageReport, RevertedMessage, SkillInfo, ToolItem } from '@shared/types'
 import { basename, cn, tildify } from '../lib/utils'
 import { GIT_COMMAND_ICON, GIT_COMMANDS, gitCommandFor, gitToken, runGitCommand } from '../lib/gitCommands'
-import { useActiveChat, useChatId, useRunConfig, useStore, type PanelTab } from '../store'
+import { AgentScope, useActiveChat, useChatId, useRunConfig, useStore, type PanelTab } from '../store'
 import { FileIcon as FileTypeIcon } from './ProjectFiles'
 import { AcpOptions } from './AcpOptions'
 import { FastIcon, ModelPicker, UltrafastIcon } from './ModelPicker'
 import { ModelBrandIcon } from './SubscriptionIcon'
-import { isAcpAutoName, AUTO_MODEL, needsCredits, usesGalaxyTools } from '@shared/catalog'
+import { isAcpAutoName, AUTO_MODEL, PREMIUM_MODEL, needsCredits, usesGalaxyTools } from '@shared/catalog'
 import { SUBSCRIPTION_ACCOUNT } from '@shared/types'
 import type { ModelBrand } from '@shared/models'
 import { ApprovalPrompt } from './ApprovalPrompt'
@@ -55,6 +62,7 @@ import { SubscriptionPicker } from './SubscriptionPicker'
 import { AppContextCard } from './AppContextCard'
 import { buildComments, COMMENTS_MARKER, type ComposerComment } from '../lib/comments'
 import { Button, MenuItem, MenuSeparator, Popover, SkillIcon, Spinner, TextInput } from './ui'
+import { ReviewPlanCard } from './PlanReview'
 import { openLink } from '../lib/openLink'
 
 /** Each mode has its own icon, shown on the button and beside it in the menu. */
@@ -70,6 +78,8 @@ function PermissionPicker(): ReactNode {
   const [open, setOpen] = useState(false)
   const { permissionMode } = useRunConfig()
   const setPermissionMode = useStore((s) => s.setPermissionMode)
+  const agentId = useContext(AgentScope)
+  const setAgentRun = useStore((s) => s.setAgentRun)
   const chatId = useChatId()
   const current = PERMISSION_MODES.find((m) => m.value === permissionMode) ?? PERMISSION_MODES[0]
   return (
@@ -96,7 +106,8 @@ function PermissionPicker(): ReactNode {
               key={mode.value}
               type="button"
               onClick={() => {
-                setPermissionMode(mode.value, chatId)
+                if (agentId && chatId) setAgentRun(chatId, agentId, { permissionMode: mode.value })
+                else setPermissionMode(mode.value, chatId)
                 setOpen(false)
               }}
               className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-hover"
@@ -271,6 +282,97 @@ function ProjectChip({ chat }: { chat: Chat | null }): ReactNode {
   )
 }
 
+/** The checked-out branch as a button: pick another to switch to, or create one from the current commit. */
+function BranchPicker({ projectId, branch, onChange }: { projectId: string; branch: string; onChange(branch: string): void }): ReactNode {
+  const anchor = useRef<HTMLButtonElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [creating, setCreating] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [branches, setBranches] = useState<string[]>([])
+  const notify = useStore((s) => s.notify)
+  useEffect(() => {
+    if (!open) return
+    setQuery('')
+    setCreating(false)
+    let current = true
+    void window.galaxy.projects.branches(projectId).then((result) => { if (current) setBranches(result.branches) })
+    return () => { current = false }
+  }, [open, projectId])
+  const name = query.trim()
+  const shown = creating ? [] : branches.filter((entry) => entry.toLowerCase().includes(name.toLowerCase()))
+  const exists = branches.includes(name)
+  const go = (target: string, create: boolean): void => {
+    if (busy || (!create && target === branch)) { setOpen(false); return }
+    setBusy(true)
+    void window.galaxy.projects.switchBranch(projectId, target, create)
+      .then((next) => { onChange(next); setOpen(false); notify(create ? `Created and switched to ${next}.` : `Switched to ${next}.`) })
+      .catch((error: unknown) => notify(String(error instanceof Error ? error.message : error).replace(/^Error invoking remote method [^:]+: (Error: )?/, ''), 'error'))
+      .finally(() => setBusy(false))
+  }
+  const create = (): void => {
+    if (name && !exists) go(name, true)
+    else { setCreating(true); setQuery(''); input.current?.focus() }
+  }
+  return (
+    <>
+      <button
+        ref={anchor}
+        type="button"
+        onClick={() => setOpen(!open)}
+        title="Switch or create a branch"
+        className={cn('flex h-6 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-[12.5px] text-muted transition-colors hover:bg-hover hover:text-fg', open && 'bg-hover text-fg')}
+      >
+        <GitBranch size={12.5} className="shrink-0" />
+        <span className="max-w-[200px] truncate">{branch}</span>
+      </button>
+      <Popover open={open} onClose={() => setOpen(false)} anchor={anchor} placement="top-start" className="w-[280px] overflow-hidden p-0">
+        <label className="flex h-11 items-center gap-2.5 px-3.5 text-muted">
+          <Search size={15} className="shrink-0" />
+          <input
+            ref={input}
+            autoFocus
+            value={query}
+            disabled={busy}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                event.preventDefault()
+                if (creating || (name && !exists && !shown.length)) { if (name) go(name, true) }
+                else if (shown[0]) go(shown[0], false)
+              }
+              if (event.key === 'Escape' && creating) { event.stopPropagation(); setCreating(false); setQuery('') }
+            }}
+            placeholder={creating ? 'New branch name...' : 'Search branches...'}
+            aria-label={creating ? 'New branch name' : 'Search branches'}
+            className="min-w-0 flex-1 bg-transparent text-[13.5px] text-fg outline-none placeholder:text-subtle"
+          />
+          {busy && <Spinner size={13} className="shrink-0 text-subtle" />}
+        </label>
+        {!creating && <>
+          <div className="border-t border-line" />
+          <div className="max-h-[240px] overflow-y-auto p-1.5">
+            {shown.map((entry) => (
+              <button key={entry} type="button" disabled={busy} onClick={() => go(entry, false)} className="flex h-[34px] w-full items-center gap-2 rounded-lg px-2.5 text-left text-[13.5px] text-fg transition-colors hover:bg-hover disabled:opacity-50">
+                <span className="min-w-0 flex-1 truncate">{entry}</span>
+                {entry === branch && <Check size={15} className="shrink-0" />}
+              </button>
+            ))}
+            {!shown.length && <div className="px-2.5 py-2 text-[12.5px] text-subtle">No matching branches.</div>}
+          </div>
+        </>}
+        <div className="border-t border-line p-1.5">
+          <button type="button" disabled={busy || (creating && !name)} onClick={() => (creating ? go(name, true) : create())} className="flex h-[34px] w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13.5px] text-fg transition-colors hover:bg-hover disabled:opacity-50">
+            <Plus size={15} className="shrink-0 text-muted" />
+            <span className="min-w-0 flex-1 truncate">{name && !exists ? `Create Branch "${name}"` : 'Create Branch'}</span>
+          </button>
+        </div>
+      </Popover>
+    </>
+  )
+}
+
 /** Local or Worktree, offered only for projects that are git repositories. */
 function WorkspaceToggle({ chat }: { chat: Chat | null }): ReactNode {
   const projects = useStore((s) => s.projects)
@@ -293,15 +395,14 @@ function WorkspaceToggle({ chat }: { chat: Chat | null }): ReactNode {
 
   if (!project?.isGit) return null
   if (chat) {
-    const shown = worktreeBranch ?? branch
     return (
       <>
-        {shown && (
+        {worktreeBranch ? (
           <span className="flex h-6 min-w-0 items-center gap-1.5 px-1.5 text-[12.5px] text-muted" title="Branch">
             <GitBranch size={12.5} className="shrink-0" />
-            <span className="max-w-[200px] truncate">{shown}</span>
+            <span className="max-w-[200px] truncate">{worktreeBranch}</span>
           </span>
-        )}
+        ) : branch && projectId ? <BranchPicker projectId={projectId} branch={branch} onChange={setBranch} /> : null}
         <span className="flex h-6 shrink-0 items-center gap-1.5 px-1.5 text-[12.5px] text-muted" title={chat.worktree?.path ?? project.path}>
           <Laptop size={12.5} className="shrink-0" />
           {chat.worktree || chat.workspace === 'worktree' ? 'Worktree' : 'This Mac'}
@@ -312,11 +413,7 @@ function WorkspaceToggle({ chat }: { chat: Chat | null }): ReactNode {
   const worktree = draft.workspace === 'worktree'
   return (
     <>
-      {branch && (
-        <span className="flex h-6 min-w-0 items-center gap-1 px-1.5 text-[12.5px] text-muted" title="Current branch">
-          <span className="max-w-[160px] truncate">{branch}</span>
-        </span>
-      )}
+      {branch && projectId && <BranchPicker projectId={projectId} branch={branch} onChange={setBranch} />}
       <button
         ref={anchor}
         type="button"
@@ -378,7 +475,66 @@ const MULTITASK_ULTRA = "Multitask can't be used with Ultra mode."
 const SIDE_COMMAND = /^\/(?:side|btw)(?:\s+|$)/i
 
 /** How full the context is, as a ring toward the point where history is compacted (90% of the window). Details on hover. */
-function ContextRing({ used, size, subscription }: { used: number; size: number; subscription: string }): ReactNode {
+const CONTEXT_PARTS: { key: keyof ContextBreakdown | 'conversation'; label: string; color: string }[] = [
+  { key: 'system', label: 'System prompt', color: '#71717a' },
+  { key: 'tools', label: 'Tool definitions', color: '#7c4ddb' },
+  { key: 'training', label: 'Training Data', color: '#0e9488' },
+  { key: 'rules', label: 'Rules', color: '#3a8a55' },
+  { key: 'skills', label: 'Skills', color: '#a86a24' },
+  { key: 'mcp', label: 'MCP & dynamic tools', color: '#c03a7f' },
+  { key: 'subagents', label: 'Subagent definitions', color: '#2f6fd6' },
+  { key: 'conversation', label: 'Conversation', color: '#c2502a' }
+]
+
+const compactTokens = (value: number): string => value >= 1000 ? `${(value / 1000).toFixed(1)}K` : String(value)
+
+/** The context breakdown opened from the ring: how full the window is and what fills it. */
+function ContextCard({ used, size, breakdown, onClose, anchor }: { used: number; size: number; breakdown?: ContextBreakdown; onClose(): void; anchor: HTMLElement | null }): ReactNode {
+  // Sits right above the message box, at its full width.
+  let box: Element | null | undefined = anchor
+  while (box && !box.querySelector('.composer-swap')) box = box.parentElement
+  const rect = box?.querySelector('.composer-swap')?.getBoundingClientRect()
+  const fixed = breakdown ? Object.values(breakdown).reduce((sum, value) => sum + (value ?? 0), 0) : 0
+  const values = { ...(breakdown ?? { system: 0, tools: 0, rules: 0, skills: 0, mcp: 0, subagents: 0 }), conversation: breakdown ? Math.max(0, used - fixed) : used }
+  const total = Math.max(used, fixed)
+  const rows = CONTEXT_PARTS.filter((part) => (values[part.key] ?? 0) > 0)
+  return (
+    <div className="pop-in fixed z-30 rounded-2xl border border-line bg-white px-5 pb-3 pt-3.5 text-[15px] text-fg" style={rect ? { left: rect.left, width: rect.width, bottom: window.innerHeight - rect.top + 10 } : { right: 16, bottom: 120, width: 560 }}>
+      <div className="flex items-center gap-2.5">
+        <span>Context Usage</span>
+        <button type="button" aria-label="Close" title="Close" onClick={onClose} className="ml-auto flex h-6 w-6 items-center justify-center rounded-md text-subtle hover:bg-hover hover:text-fg"><Minus size={16} /></button>
+      </div>
+      <div className="mt-3 flex items-center text-muted tabular-nums">
+        <span>{Math.round((total / size) * 100)}% Full</span>
+        <span className="ml-auto">~{compactTokens(total)} / {compactTokens(size)} Tokens</span>
+      </div>
+      <div className="mt-3 flex h-1.5 gap-0.5 overflow-hidden rounded-full bg-hover">
+        {rows.map((part) => <span key={part.key} className="h-full rounded-full" style={{ width: `${((values[part.key] ?? 0) / size) * 100}%`, minWidth: 4, background: part.color }} />)}
+      </div>
+      <div className="mt-3 flex flex-col">
+        {rows.map((part) => (
+          <div key={part.key} className="flex h-[25px] items-center gap-2">
+            <span className="h-3 w-3 shrink-0 rounded-[2px]" style={{ background: part.color }} />
+            <span>{part.label}</span>
+            <span className="ml-auto text-muted tabular-nums">{compactTokens(values[part.key] ?? 0)}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function ContextRing({ used, size, subscription, breakdown }: { used: number; size: number; subscription: string; breakdown?: ContextBreakdown }): ReactNode {
+  const [open, setOpen] = useState(false)
+  const root = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const outside = (event: MouseEvent): void => { if (!root.current?.contains(event.target as Node)) setOpen(false) }
+    const escape = (event: KeyboardEvent): void => { if (event.key === 'Escape') setOpen(false) }
+    window.addEventListener('mousedown', outside)
+    window.addEventListener('keydown', escape)
+    return () => { window.removeEventListener('mousedown', outside); window.removeEventListener('keydown', escape) }
+  }, [open])
   const limit = Math.floor(size * 0.9)
   const ratio = Math.min(1, used / limit)
   const radius = 6
@@ -387,15 +543,18 @@ function ContextRing({ used, size, subscription }: { used: number; size: number;
   const summary = `Context: ${used.toLocaleString()} of ${size.toLocaleString()} tokens (${Math.round((used / size) * 100)}%)`
   const hint = auto ? `Compacts automatically at ${limit.toLocaleString()} (90%). Type /compact to do it now.` : ''
   return (
-    <span aria-label={`${summary}${hint ? `. ${hint}` : ''}`} className="group/ring relative mx-1 flex h-7 w-5 shrink-0 cursor-default items-center justify-center">
-      <span className="pointer-events-none absolute bottom-full right-0 z-30 mb-1 w-max max-w-[280px] rounded-lg border border-line bg-elev px-2.5 py-1.5 text-[12px] leading-snug text-fg opacity-0 shadow-pop transition-opacity group-hover/ring:opacity-100">
+    <span ref={root} className="relative mx-1 flex h-7 w-5 shrink-0 items-center justify-center">
+      {open && <ContextCard used={used} size={size} breakdown={breakdown} anchor={root.current} onClose={() => setOpen(false)} />}
+      <button type="button" aria-label={`${summary}${hint ? `. ${hint}` : ''}`} aria-expanded={open} onClick={() => setOpen(!open)} className="group/ring flex h-7 w-5 items-center justify-center">
+      {!open && <span className="pointer-events-none absolute bottom-full right-0 z-30 mb-1 w-max max-w-[280px] rounded-lg border border-line bg-elev px-2.5 py-1.5 text-[12px] leading-snug text-fg opacity-0 shadow-sm transition-opacity group-hover/ring:opacity-100">
         <span className="block tabular-nums">{summary}</span>
         {hint && <span className="mt-0.5 block text-muted">{hint}</span>}
-      </span>
+      </span>}
       <svg width="16" height="16" viewBox="0 0 16 16" className="-rotate-90">
         <circle cx="8" cy="8" r={radius} fill="none" stroke="currentColor" strokeWidth="2" className="text-line-strong" />
         <circle cx="8" cy="8" r={radius} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeDasharray={circumference} strokeDashoffset={circumference * (1 - ratio)} className={ratio >= 0.85 ? 'text-warn' : 'text-subtle'} />
       </svg>
+      </button>
     </span>
   )
 }
@@ -484,7 +643,10 @@ function selectedFrom(mentions: PromptMentions | undefined): SelectedMention[] {
  * The message box. With `edit` it is a second box inside the timeline for a reverted
  * message: prefilled, with its own draft, and without the bar's workspace row or approvals.
  */
-export function Composer({ centered, edit, footer }: { centered?: boolean; edit?: { key: string; message: RevertedMessage }; footer?: ReactNode }): ReactNode {
+/** Where a message box on a subagent's page sends: to that subagent, which reads it before its next step. `shown` says whether the page is in front; `panel` that it is a side panel tab, so the chat's own message box keeps main's requests. */
+export interface AgentTarget { id: string; running: boolean; shown: boolean; panel: boolean }
+
+export function Composer({ centered, edit, footer, agent }: { centered?: boolean; edit?: { key: string; message: RevertedMessage }; footer?: ReactNode; agent?: AgentTarget }): ReactNode {
   const chat = useActiveChat()
   const activeChatId = useStore((s) => s.activeChatId)
   const chats = useStore((s) => s.chats)
@@ -497,7 +659,8 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
   const terminalOutput = useStore((s) => s.terminalOutput)
   const mentionQueue = useStore((s) => s.mentionQueue)
   const settingsOpen = useStore((s) => s.settingsOpen !== null)
-  const key = edit?.key ?? chat?.id ?? 'new'
+  const key = edit?.key ?? (agent && chat ? `${chat.id}:agent:${agent.id}` : chat?.id) ?? 'new'
+  const [queueCollapsed, setQueueCollapsed] = useState(false)
   const text = useStore((s) => s.composerText[key] ?? '')
   const attachments = useStore((s) => s.composerAttachments[key]) ?? EMPTY
   const comments = useStore((s) => s.composerComments[key]) ?? NO_COMMENTS
@@ -520,7 +683,7 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
   // The error that stopped the last run stays above the box, with no Continue or Commit chips beside it, until it is dismissed or a message is sent.
   const [dismissedError, setDismissedError] = useState<string | null>(null)
   const errorKey = chat?.error ? `${chat.id}:${chat.updatedAt}:${chat.error}` : null
-  const errorShown = !edit && !!errorKey && errorKey !== dismissedError && chat?.status !== 'running'
+  const errorShown = !edit && !agent && !!errorKey && errorKey !== dismissedError && chat?.status !== 'running'
   const storedMode = useStore((s) => s.composerMode[key])
   const setComposerMode = useStore((s) => s.setComposerMode)
   const mode = modesAvailable ? storedMode : undefined
@@ -568,6 +731,13 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
         current = `${current}${current && !/\s$/.test(current) ? ' ' : ''}${token} ${item.text}`
         continue
       }
+      if (item.kind === 'file') {
+        if (added.some((entry) => entry.id === `file:${item.path}`)) continue
+        const token = `@ ${item.name}`
+        added.push({ id: `file:${item.path}`, kind: 'file', token, name: item.name, path: item.path })
+        current = `${current}${current && !/\s$/.test(current) ? ' ' : ''}${token} `
+        continue
+      }
       let token = `@ ${item.name}`
       for (let n = 2; current.includes(token); n++) token = `@ ${item.name} ${n}`
       added.push({ id: `terminal:${item.tabId}:${token}`, kind: 'terminal', token, name: token.slice(2), tabId: item.tabId, cwd: item.cwd, selection: item.selection })
@@ -612,18 +782,22 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
   const [dragging, setDragging] = useState(false)
   const items = useStore((s) => chat ? s.items[chat.id] : undefined)
   const [responded, setResponded] = useState<Set<string>>(() => new Set())
-  const approvals = edit ? [] : (items ?? []).filter((item): item is ToolItem => item.kind === 'tool' && item.status === 'awaiting' && !!item.approval && !responded.has(item.approval.id))
+  // With one of the chat's agent tabs in front, the subagents' requests come up there instead.
+  const agentTabInFront = useStore((s) => s.panelOpen && s.panelTabs.some((tab) => tab.type === 'agent' && tab.chatId === chat?.id && tab.id === s.panelTab))
+  // A subagent's page asks for the requests that belong there: those of its chat's subagents, and in the chat's own view main's too. Only the page in front asks, so two boxes never answer the same request.
+  const approvals = edit || (agent && !agent.shown) ? [] : (items ?? []).filter((item): item is ToolItem => item.kind === 'tool' && item.status === 'awaiting' && !!item.approval && !responded.has(item.approval.id) && (agent ? !agent.panel || !!item.parentId : !(agentTabInFront && item.parentId)))
   const pendingApproval = approvals[0]
   const approvalId = pendingApproval?.approval?.id
   const onRespond = useCallback((id: string) => setResponded((previous) => new Set([...previous, id])), [])
-  const pendingLogin = edit ? undefined : items?.find((item): item is ToolItem => item.kind === 'tool' && item.status === 'awaiting' && !!item.meta?.login)
-  const pagePrompt = edit ? undefined : items?.find((item): item is ToolItem => item.kind === 'tool' && item.status === 'awaiting' && !!item.meta?.prompt)
-  const running = chat?.status === 'running' || chat?.status === 'awaiting'
+  const pendingLogin = edit || agent?.panel ? undefined : items?.find((item): item is ToolItem => item.kind === 'tool' && item.status === 'awaiting' && !!item.meta?.login)
+  const pagePrompt = edit || agent?.panel ? undefined : items?.find((item): item is ToolItem => item.kind === 'tool' && item.status === 'awaiting' && !!item.meta?.prompt)
+  const running = !agent && (chat?.status === 'running' || chat?.status === 'awaiting')
+  const planRoot = useStore((s) => chat?.worktree?.path ?? s.projects.find((project) => project.id === chat?.projectId)?.path ?? null)
   const projectId = chat?.projectId ?? draft.projectId
   const hasOwnMessage = !chat?.side || (items ?? []).some((item) => item.kind === 'user' && !item.parentId)
   const followUp = !!chat && !edit && hasOwnMessage
   const compact = followUp && !text.includes('\n') && !wrapped && attachments.length === 0 && comments.length === 0
-  const canSend = (text.trim().length > 0 || attachments.length > 0 || comments.length > 0) && !!model
+  const canSend = (text.trim().length > 0 || attachments.length > 0 || comments.length > 0) && !!model && (!agent || agent.running)
 
   useEffect(() => {
     let current = true
@@ -713,7 +887,7 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
             }
           }),
         ...models
-          .filter((entry) => !acp && entry.enabled && entry.subscription === subscription &&
+          .filter((entry) => !acp && entry.enabled && entry.key !== PREMIUM_MODEL.key && entry.subscription === subscription &&
             (!mention.query || `${entry.name} ${entry.id}`.replace(/[^\p{L}\p{N}]/gu, '').toLowerCase().includes(mention.query.replace(/[^\p{L}\p{N}]/gu, '').toLowerCase())))
           .map((entry) => ({ id: `model:${entry.key}`, kind: 'model' as const, brand: entry.brand, name: entry.name, detail: entry.key === model?.key ? `${entry.name} · Selected` : `Switch to ${entry.name}`, modelKey: entry.key })),
         ...skills.filter((skill) => `${skill.displayName ?? ''} ${skill.name} ${skill.description}`.toLowerCase().includes(mention.query.toLowerCase())).map((skill) => ({ id: `skill:${skill.path}`, kind: 'skill' as const, name: skill.name, detail: skill.description || skill.scope, path: skill.path, displayName: skill.displayName, icon: skill.icon, color: skill.brandColor }))
@@ -737,10 +911,10 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
 
   const updateMention = (value: string, caret: number): void => {
     const before = value.slice(0, caret)
-    const match = /(^|\s)([/@])([^\s/@]*)$/.exec(before)
+    const match = /(^|\s)([/@])((?:[^\s/@][^/@\n]{0,40})?)$/.exec(before)
     if (!match) { setMention(null); return }
     const start = caret - match[0].length + match[1].length
-    setMention({ trigger: match[2] as '/' | '@', start, end: caret, query: match[3] })
+    setMention({ trigger: match[2] as '/' | '@', start, end: caret, query: match[3].trimEnd() })
     setMentionIndex(0)
   }
 
@@ -1053,11 +1227,25 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
         return
       }
     }
+    if (agent && chat) {
+      // A subagent takes text: what was mentioned and attached goes in the message as paths and notes.
+      const notes = [
+        ...mentions.files.map((file) => `File: ${file.path}`),
+        ...mentions.skills.map((skill) => `Use the ${skill.name} skill: ${skill.path}`),
+        ...files.map((file) => `Attached file: ${file.path}`),
+        ...mentions.terminals.map((terminal) => `Terminal ${terminal.name}:\n${terminal.text}`)
+      ]
+      const delivered = await window.galaxy.chats.tellAgent(chat.id, agent.id, [outgoing.trim(), ...notes].filter(Boolean).join('\n\n')).catch(() => false)
+      if (!delivered) {
+        useStore.getState().notify('This subagent has already finished.', 'error')
+        return
+      }
+    }
     setText(key, '')
     setAttachments(key, [])
     setSelectedMentions([])
     setMention(null)
-    void send(outgoing, files, mentions, steer, mode, undefined, chat?.id ?? null)
+    if (!agent) void send(outgoing, files, mentions, steer, mode, undefined, chat?.id ?? null)
   }
 
   submitRef.current = submit
@@ -1090,25 +1278,22 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
 
       {errorShown && chat?.error && <ChatError message={chat.error} onDismiss={() => setDismissedError(errorKey)} />}
 
-      {!edit && chat && chat.queued.length > 0 && (
-        <div className="mb-1.5 space-y-1">
-          {chat.queued.map((message) => (
-            <div key={message.id} className="flex h-7 items-center gap-2 rounded-lg border border-dashed border-line-strong px-2.5 text-[12px] text-muted">
-              <span className="shrink-0 text-subtle">Queued</span>
-              <span className="min-w-0 flex-1 truncate">{message.plan ? `Build ${basename(message.plan)}` : message.text || `${message.attachments.length} attachment(s)`}</span>
-              <button type="button" title="Remove from queue" onClick={() => void window.galaxy.chats.unqueue(chat.id, message.id)} className="shrink-0 text-subtle hover:text-fg">
-                <X size={12} />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
+      {!edit && !agent && chat && chat.queued.length > 0 && !queueCollapsed && <QueuedCard chat={chat} onCollapse={() => setQueueCollapsed(true)} />}
+
+      {!edit && chat && !chat.side && !running && items && <ReviewPlanCard key={chat.id} items={items} root={planRoot} />}
 
       {/* Just above the box, below any suggestion chips and queued messages. */}
       {!edit && !chat?.side && (!compact || chat) && (
         <div className="relative mb-1.5 flex min-h-6 items-center gap-1.5 pl-1">
           {/* Everything shrinks and clips to the row. Chips wait while the agent runs; the usage bubble covers the task bar. */}
           <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-clip py-1.5 -my-1.5 pl-2 -ml-2 pr-2">
+          {/* The to-do list always leads the row. */}
+          {chat && <CurrentTask chat={chat} items={items} />}
+          {chat && chat.queued.length > 0 && (
+            <button type="button" title={queueCollapsed ? 'Show queued messages' : 'Hide queued messages'} onClick={() => setQueueCollapsed(!queueCollapsed)} className={cn(SUGGESTION_CHIP, 'bg-hover')}>
+              Queued <span className="tabular-nums text-subtle">{chat.queued.length}</span>
+            </button>
+          )}
           {!compact && !chat && <ProjectChip chat={chat} />}
           {!followUp && !chat && <WorkspaceToggle chat={chat} />}
           {usageBubble && (
@@ -1122,10 +1307,8 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
               </button>
             </div>
           )}
-          {/* The task in progress shares the row too, so it sits on the box like the chips. */}
-          {chat && !usageBubble && <CurrentTask chat={chat} items={items} />}
           {/* The suggestion chips share this row. */}
-          {followUp && chat && !chat.side && !errorShown && !running && <ChatChips chat={chat} items={items} />}
+          {followUp && chat && !agent && !chat.side && !errorShown && !running && <ChatChips chat={chat} items={items} />}
           </div>
         </div>
       )}
@@ -1159,13 +1342,13 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
           </div>
         )}
         {!settingsOpen && mention && mentionEntries.length > 0 && (
-          <div ref={mentionList} role="listbox" aria-label={mention.trigger === '/' ? 'Commands' : 'Mentions'} className={cn('absolute left-2 right-2 z-40 max-h-80 overflow-y-auto flex flex-col gap-0.5 rounded-2xl border border-line bg-elev p-2 shadow-pop', edit ? 'top-full mt-2' : 'bottom-full mb-2')}>
+          <div ref={mentionList} role="listbox" aria-label={mention.trigger === '/' ? 'Commands' : 'Mentions'} className={cn('absolute left-2 right-2 z-40 max-h-80 overflow-y-auto flex flex-col rounded-2xl border border-line bg-elev p-1.5 shadow-sm', edit ? 'top-full mt-2' : 'bottom-full mb-2')}>
             {mentionEntries.map((entry, index) => {
               const Icon = entry.mode ? MODES[entry.mode].icon : entry.git ? GIT_COMMAND_ICON[entry.git] : COMMAND_ICON[entry.id] ?? CHIP_ICON[entry.kind]
               const heading = index === 0 || MENU_HEADINGS[mentionEntries[index - 1].kind] !== MENU_HEADINGS[entry.kind] ? MENU_HEADINGS[entry.kind] : null
               return (
                 <div key={entry.id} role="presentation">
-                {heading && <div className={cn('px-3 pb-1 text-[11px] font-medium text-subtle', index > 0 ? 'pt-2.5' : 'pt-1')}>{heading}</div>}
+                {heading && index > 0 && <div className="mx-3 my-1.5 h-px bg-line" />}
                 <button
                   type="button"
                   role="option"
@@ -1175,12 +1358,12 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
                   aria-disabled={entry.disabled || undefined}
                   title={entry.detail || undefined}
                   onMouseMove={() => { if (index !== mentionIndex) setMentionIndex(index) }}
-                  className={cn('flex h-9.5 w-full min-w-0 items-center gap-3 rounded-lg px-3 text-left', index === mentionIndex ? 'bg-hover text-fg' : 'text-muted', entry.disabled && 'cursor-default opacity-40')}
+                  className={cn('flex h-[29px] w-full min-w-0 items-center gap-2.5 rounded-xl px-2 text-left', index === mentionIndex ? 'bg-hover' : '', entry.disabled && 'cursor-default opacity-40')}
                 >
-                  <span className="flex w-4 shrink-0 justify-center">{entry.id === 'command:fast' ? <FastIcon size={14} /> : entry.id === 'command:ultrafast' ? <UltrafastIcon size={14} /> : entry.kind === 'app' && entry.icon ? <img src={entry.icon} alt="" width={22} height={22} className="max-w-none shrink-0" /> : entry.kind === 'model' && entry.brand ? <ModelBrandIcon brand={entry.brand} /> : entry.kind === 'file' ? <FileTypeIcon name={entry.name} /> : entry.kind === 'skill' ? <SkillIcon icon={entry.icon} color={entry.color} size={15} fallback={<Icon size={15} className={entry.color ? undefined : 'text-subtle'} />} /> : <Icon size={15} className="text-subtle" />}</span>
-                  <span className="flex min-w-0 flex-1 items-baseline gap-2.5">
-                    <span className="max-w-[60%] shrink-0 truncate text-[13px] text-fg">{entry.displayName ?? entry.name}</span>
-                    <span className="min-w-0 truncate text-[11.5px] text-subtle">{entry.detail}</span>
+                  <span className="flex w-4 shrink-0 justify-center">{entry.id === 'command:fast' ? <FastIcon size={14} /> : entry.id === 'command:ultrafast' ? <UltrafastIcon size={14} /> : entry.kind === 'app' && entry.icon ? <img src={entry.icon} alt="" width={22} height={22} className="max-w-none shrink-0" /> : entry.kind === 'model' && entry.brand ? <ModelBrandIcon brand={entry.brand} /> : entry.kind === 'file' ? <FileTypeIcon name={entry.name} /> : entry.kind === 'skill' ? <SkillIcon icon={entry.icon} color={entry.color} size={15} fallback={<Icon size={15} className={entry.color ? undefined : 'text-fg'} />} /> : <Icon size={15} className={entry.mode ? undefined : 'text-fg'} style={entry.mode ? { color: MODES[entry.mode].tone } : undefined} />}</span>
+                  <span className="flex min-w-0 flex-1 items-baseline gap-2">
+                    <span className="max-w-[60%] shrink-0 truncate text-[13.5px] text-fg">{entry.displayName ?? entry.name}</span>
+                    <span className="min-w-0 truncate text-[13.5px] text-muted">{entry.detail}</span>
                   </span>
                 </button>
                 </div>
@@ -1328,7 +1511,7 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
               submit()
             }
           }}
-          placeholder={mode ? MODES[mode].placeholder : compact ? 'Send follow-up' :
+          placeholder={agent ? (agent.running ? 'Message this subagent' : 'This subagent has finished') : mode ? MODES[mode].placeholder : compact ? 'Send follow-up' :
             acp && model
               ? chat
                 ? running ? `Queue a follow-up for ${model.name}…` : 'Send follow-up'
@@ -1350,7 +1533,11 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
           <div className="composer-actions ml-auto flex min-w-0 max-w-full items-center">
             <span ref={modelSlot} className="composer-model flex min-w-0 items-center"><ModelPicker noUltra={mode === 'multitask' || !ultraMode} /></span>
             {!edit && <PermissionPicker />}
-            {running && !canSend ? (
+            {agent && chat && agent.running && !canSend ? (
+              <button type="button" title="Stop subagent" aria-label="Stop subagent" onClick={() => void window.galaxy.chats.stopAgent(chat.id, agent.id)} className="composer-bubble ml-1.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent transition-opacity hover:opacity-85">
+                <Square size={9} className="fill-current" />
+              </button>
+            ) : running && !canSend ? (
               <button
                 type="button"
                 title="Stop"
@@ -1395,7 +1582,7 @@ export function Composer({ centered, edit, footer }: { centered?: boolean; edit?
             )}
           </>
         )}
-        {chat && model && <span className="ml-auto flex"><ContextRing used={chat.usage.contextTokens} size={runConfig.context ?? 200_000} subscription={model.subscription} /></span>}
+        {chat && model && <span className="ml-auto flex"><ContextRing used={chat.usage.contextTokens} breakdown={chat.usage.contextBreakdown} size={runConfig.context ?? 200_000} subscription={model.subscription} /></span>}
       </div>
     </div>
   )
@@ -1511,29 +1698,83 @@ function ChatChips({ chat, items }: { chat: Chat; items: Item[] | undefined }): 
   )
 }
 
-/** While the agent works: the step it is on, with the whole plan on hover. */
+/** The to-do list's step in progress, at the left of the chip row, with the whole list on hover. Shown while the agent works, and after it stops while steps are left. */
 function CurrentTask({ chat, items }: { chat: Chat; items: Item[] | undefined }): ReactNode {
-  if (chat.status !== 'running' && chat.status !== 'awaiting') return null
+  const running = chat.status === 'running' || chat.status === 'awaiting'
   const list = items ?? []
   const lastUser = list.findLastIndex((item) => item.kind === 'user' && !item.parentId)
-  const plan = list.slice(lastUser + 1).findLast((item): item is ToolItem => item.kind === 'tool' && !item.parentId && !!item.meta?.tasks?.length)
+  const plan = list.slice(running ? lastUser + 1 : 0).findLast((item): item is ToolItem => item.kind === 'tool' && !item.parentId && !!item.meta?.tasks?.length)
   const tasks = plan?.meta?.tasks ?? []
   const current = tasks.find((task) => task.status === 'in_progress') ?? tasks.find((task) => task.status === 'pending')
   if (!current) return null
   const done = tasks.filter((task) => task.status === 'completed').length
   return (
-    <div className="group/task relative flex h-6 min-w-0 items-center gap-2 px-1 text-[13px] text-muted">
-      <Spinner size={13} className="shrink-0" />
-      <span className="shimmer min-w-0 truncate">{current.content}</span>
+    <div className={cn('group/task relative flex min-w-0 items-center gap-2 text-muted', SUGGESTION_CHIP, 'w-[320px] max-w-full shrink-0')}>
+      {running ? <Spinner size={13} className="shrink-0" /> : current.status === 'in_progress' ? <CircleDot size={13} className="shrink-0 text-fg" /> : <CircleDashed size={13} className="shrink-0 text-subtle" />}
+      <span className={cn('min-w-0 flex-1 truncate', running && 'shimmer')}>{current.content}</span>
       <span className="shrink-0 text-[11.5px] tabular-nums text-subtle">{done}/{tasks.length}</span>
-      <div className="pointer-events-none absolute bottom-full left-0 z-30 mb-1 w-full max-w-[520px] rounded-xl border border-line bg-elev p-2.5 opacity-0 shadow-pop transition-opacity group-hover/task:pointer-events-auto group-hover/task:opacity-100">
+      <div className="pointer-events-none absolute bottom-full left-0 z-30 mb-2.5 before:absolute before:inset-x-0 before:top-full before:h-2.5 w-[min(520px,80vw)] rounded-2xl border border-line bg-elev p-1.5 opacity-0 shadow-sm transition-opacity group-hover/task:pointer-events-auto group-hover/task:opacity-100">
         {tasks.map((task, index) => (
-          <div key={index} className="flex items-start gap-2 py-1 text-[12.5px] leading-snug" style={{ paddingLeft: (task.depth ?? 0) * 16 }}>
-            <TaskMark status={task.status} size={13} className="mt-0.5" />
+          <div key={index} className="flex items-start gap-2 rounded-xl px-2 py-1 text-[12.5px] leading-snug" style={{ paddingLeft: (task.depth ?? 0) * 16 }}>
+            {task.status === 'completed' ? <CircleCheck size={13} className="mt-0.5 shrink-0 text-ok" /> : task.status === 'in_progress' ? <CircleDot size={13} className="mt-0.5 shrink-0 text-fg" /> : <CircleDashed size={13} className="mt-0.5 shrink-0 text-subtle" />}
             <span className={cn('min-w-0', task.status === 'completed' ? 'text-subtle line-through' : task.status === 'in_progress' ? 'text-fg' : 'text-muted')}>{task.content}</span>
           </div>
         ))}
       </div>
+    </div>
+  )
+}
+
+/** Messages waiting behind the current turn: a card with each one, and Steer, Edit and Remove on hover. */
+function QueuedCard({ chat, onCollapse }: { chat: Chat; onCollapse(): void }): ReactNode {
+  const setComposerText = useStore((s) => s.setComposerText)
+  const setComposerAttachments = useStore((s) => s.setComposerAttachments)
+  const setComposerMode = useStore((s) => s.setComposerMode)
+  const label = (message: Chat['queued'][number]): string => message.plan ? `Build ${basename(message.plan)}` : message.text || `${message.attachments.length} attachment(s)`
+  // Steering sends the message now: the current step stops and the agent reads it next.
+  const steer = async (message: Chat['queued'][number]): Promise<void> => {
+    await window.galaxy.chats.unqueue(chat.id, message.id)
+    await window.galaxy.chats.send({ chatId: chat.id, text: message.text, attachments: message.attachments, mentions: message.mentions, steer: true, ...(message.mode ? { mode: message.mode } : {}), ...(message.plan ? { plan: message.plan } : {}) })
+  }
+  // Editing takes it out of the queue and back into the message box.
+  const edit = async (message: Chat['queued'][number]): Promise<void> => {
+    await window.galaxy.chats.unqueue(chat.id, message.id)
+    setComposerText(chat.id, message.text)
+    if (message.attachments.length) setComposerAttachments(chat.id, message.attachments)
+  }
+  // Every queued message goes out at once in Multitask, so subagents take them in parallel.
+  const multitask = async (): Promise<void> => {
+    const messages = chat.queued
+    // The message box switches to Multitask too, and the agent is told, out of sight, to hand its work over.
+    setComposerMode(chat.id, 'multitask')
+    for (const message of messages) await window.galaxy.chats.unqueue(chat.id, message.id)
+    await window.galaxy.chats.send({ chatId: chat.id, text: messages.map((message) => message.text).filter(Boolean).join('\n\n'), attachments: messages.flatMap((message) => message.attachments), steer: true, mode: 'multitask', multitaskStart: true })
+  }
+  return (
+    <div className="mb-2 rounded-2xl border border-line bg-[var(--tool-card)] p-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+      <div className="flex h-8 items-center gap-2 pl-2.5 pr-1 text-[14px] text-muted">
+        <span className="flex-1">{chat.queued.length} Queued</span>
+        <button type="button" onClick={() => void multitask()} className="rounded-md px-1.5 py-0.5 transition-colors hover:text-fg">Start Multitasking</button>
+        <button type="button" title="Hide" aria-label="Hide queued messages" onClick={onCollapse} className="flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:text-fg">
+          <Minus size={15} />
+        </button>
+      </div>
+      {chat.queued.map((message) => (
+        <div key={message.id} className="group/queued flex h-10 min-w-0 items-center gap-2 rounded-xl pl-2.5 pr-1.5 transition-colors hover:bg-hover">
+          <span className="min-w-0 flex-1 truncate text-[14.5px] text-fg">{label(message)}</span>
+          <div className="flex shrink-0 items-center gap-0.5 text-muted opacity-0 transition-opacity group-hover/queued:opacity-100 focus-within:opacity-100">
+            <button type="button" onClick={() => void steer(message)} title="Send now, interrupting the current step" className="rounded-md px-2 py-1 text-[14px] transition-colors hover:text-fg">Steer</button>
+            {!message.plan && (
+              <button type="button" onClick={() => void edit(message)} title="Edit" aria-label="Edit queued message" className="flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:text-fg">
+                <Pencil size={14} />
+              </button>
+            )}
+            <button type="button" onClick={() => void window.galaxy.chats.unqueue(chat.id, message.id)} title="Remove from queue" aria-label="Remove from queue" className="flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:text-fg">
+              <Trash2 size={14} />
+            </button>
+          </div>
+        </div>
+      ))}
     </div>
   )
 }

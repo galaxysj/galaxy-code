@@ -18,7 +18,9 @@ import {
   SlidersHorizontal,
   Trash2,
   UserRound,
-  X
+  X,
+  Search,
+  Sparkles
 } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
@@ -50,14 +52,15 @@ import {
   type SkillInfo,
   type Subscription,
   type TerminalOutputMode,
+  type StatusBarType,
   type ToolDensity,
   type ThemeMode,
   type UsageReport,
   type UsageWindow
 } from '@shared/types'
-import { AUTO_FREE_STOP, AUTO_MODEL, AUTO_STOP_IDS, autoRouterOf, isAutoId, isLatestAlias, latestOwner, BYOK_PROVIDERS, customModelId, resolveImageModels, routableModelName, unavailableAccounts, type ByokProvider } from '@shared/catalog'
+import { AUTO_FREE_STOP, AUTO_MODEL, AUTO_STOP_IDS, autoRouterOf, isAutoId, isLatestAlias, latestOwner, BYOK_PROVIDERS, customModelId, REQUIRED_DOMAINS, resolveImageModels, routableModelName, unavailableAccounts, type ByokProvider } from '@shared/catalog'
 import { AcpAgents, AcpLibrary } from '@shared/acp-registry'
-import { AutoApprovalModel, AutoTiers, CommitMessageModel, CompletionModel, InlineModel, resolveAutoApprovalModel, usableUtilityModels, utilityModelLabel } from '@shared/models'
+import { AutoApprovalModel, AutoTiers, CommitMessageModel, CompletionModel, InlineModel, resolveAutoApprovalModel, shownModelId, usableUtilityModels, utilityModelLabel } from '@shared/models'
 import { cn, tildify } from '../lib/utils'
 import { useStore, type SettingsSection } from '../store'
 import { LiveMarkdown } from './LiveMarkdown'
@@ -73,7 +76,8 @@ const SECTIONS: { id: SettingsSection; label: string; icon: typeof Cpu; dividerB
   { id: 'providers', label: 'Providers', icon: KeyRound },
   { id: 'subscriptions', label: 'Subscriptions', icon: UserRound },
   { id: 'usage', label: 'Usage', icon: Gauge },
-  { id: 'browser', label: 'Browser', icon: Globe, dividerBefore: true },
+  { id: 'browser', label: 'Browser & Network', icon: Globe, dividerBefore: true },
+  { id: 'ai', label: 'AI Features', icon: Sparkles },
   { id: 'computer', label: 'Computer Use', icon: Monitor, beta: true },
   { id: 'appContext', label: 'App Context', icon: AppWindow },
   { id: 'customize', label: 'Customize', icon: Plug }
@@ -85,11 +89,11 @@ function BetaBadge(): ReactNode {
 
 function Section({ title, description, children, action }: { title: string; description?: ReactNode; children: ReactNode; action?: ReactNode }): ReactNode {
   return (
-    <section className="mb-7 last:mb-0">
-      <div className="mb-2.5 flex items-end gap-3">
+    <section className="mb-8 last:mb-0">
+      <div className="mb-2 flex items-end gap-3 px-2">
         <div className="min-w-0 flex-1">
-          <h3 className="text-[13px] font-semibold text-fg">{title}</h3>
-          {description && <p className="mt-0.5 text-[12px] leading-relaxed text-muted">{description}</p>}
+          <h3 className="text-[12.5px] text-muted">{title}</h3>
+          {description && <p className="mt-0.5 text-[12px] leading-relaxed text-subtle">{description}</p>}
         </div>
         {action}
       </div>
@@ -99,15 +103,15 @@ function Section({ title, description, children, action }: { title: string; desc
 }
 
 function Card({ children, className }: { children: ReactNode; className?: string }): ReactNode {
-  return <div className={cn('divide-y divide-line rounded-xl border border-line bg-elev', className)}>{children}</div>
+  return <div className={cn('settings-card divide-y divide-line rounded-xl', className)}>{children}</div>
 }
 
 function RowItem({ label, hint, children }: { label: ReactNode; hint?: ReactNode; children?: ReactNode }): ReactNode {
   return (
-    <div className="flex min-h-[44px] items-center gap-4 px-3.5 py-2">
+    <div className="flex min-h-[60px] items-center gap-4 px-3 py-2.5">
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[12.5px] text-fg">{label}</div>
-        {hint && <div className="mt-0.5 text-[11.5px] leading-snug text-muted">{hint}</div>}
+        <div className="truncate text-[13px] text-fg">{label}</div>
+        {hint && <div className="mt-0.5 text-[12.5px] leading-snug text-muted">{hint}</div>}
       </div>
       {children}
     </div>
@@ -125,6 +129,19 @@ function cleanError(err: unknown): string {
 
 // General
 
+export const ACCENTS: { id: string; label: string; swatch: string; light?: string; dark?: string }[] = [
+  { id: 'default', label: 'Default', swatch: 'var(--fg)' },
+  { id: 'blue', label: 'Blue', swatch: '#2f7cf6', light: '#2f6fe0', dark: '#5b9bff' },
+  { id: 'purple', label: 'Purple', swatch: '#8b5cf6', light: '#7c4ddb', dark: '#a78bfa' },
+  { id: 'pink', label: 'Pink', swatch: '#e8489a', light: '#d43a87', dark: '#f472b6' },
+  { id: 'red', label: 'Red', swatch: '#e5484d', light: '#d63c41', dark: '#f87171' },
+  { id: 'orange', label: 'Orange', swatch: '#f2761d', light: '#df6a12', dark: '#fb923c' },
+  { id: 'yellow', label: 'Yellow', swatch: '#eab308', light: '#c99a06', dark: '#facc15' },
+  { id: 'green', label: 'Green', swatch: '#22a55b', light: '#1e9151', dark: '#4ade80' },
+  { id: 'teal', label: 'Teal', swatch: '#14a3a3', light: '#0e8f8f', dark: '#2dd4bf' },
+  { id: 'graphite', label: 'Graphite', swatch: '#8e8e93', light: '#6e6e73', dark: '#a1a1a6' }
+]
+
 function GeneralSection(): ReactNode {
   const settings = useStore((s) => s.settings)
   const update = useStore((s) => s.updateSettings)
@@ -135,13 +152,15 @@ function GeneralSection(): ReactNode {
     .flatMap((provider) => provider.models.map((model) => ({ value: customModelId(provider.id, model), label: `${provider.name} · ${model}` })))
   return (
     <>
-      <Card className="mb-7">
-        <RowItem label="New UI" hint="Use a light gray sidebar, an integrated chat layout, and a docked right panel.">
-          <Switch checked={settings.newUi} onChange={(newUi) => void update({ newUi })} label="New UI" />
-        </RowItem>
-      </Card>
       <Section title="Appearance">
         <Card>
+          <RowItem label="Accent color">
+            <div className="flex items-center gap-1.5">
+              {ACCENTS.map((accent) => (
+                <button key={accent.id} type="button" title={accent.label} aria-label={accent.label} aria-pressed={(settings.accentColor ?? 'default') === accent.id} onClick={() => void update({ accentColor: accent.id })} className={cn('h-5 w-5 rounded-full ring-offset-2 ring-offset-[var(--bg)] transition-shadow', (settings.accentColor ?? 'default') === accent.id ? 'ring-2 ring-fg/40' : 'hover:ring-2 hover:ring-fg/15')} style={{ background: accent.swatch }} />
+              ))}
+            </div>
+          </RowItem>
           <RowItem label="Theme">
             <Segmented<ThemeMode>
               value={settings.theme}
@@ -166,21 +185,31 @@ function GeneralSection(): ReactNode {
           </RowItem>
           {/* Medium and Compact show commands and edits as lines that stay closed, so this only applies to Default. */}
           {settings.toolDensity === 'default' && (
-            <RowItem label="Tool output" hint="Command output and edit previews.">
-              <Select<TerminalOutputMode>
-                label="Terminal output"
+            <RowItem label="Expand tool outputs" hint="Command output and edit previews.">
+              <Segmented<TerminalOutputMode>
                 value={settings.terminalOutput}
                 onChange={(value) => void update({ terminalOutput: value })}
                 options={[
-                  { value: 'collapsed', label: 'Always collapsed' },
-                  { value: 'foreground', label: 'Expand while running' },
-                  { value: 'preview', label: 'Always show a scrolling preview' }
+                  { value: 'preview', label: 'Always' },
+                  { value: 'foreground', label: 'While running' },
+                  { value: 'collapsed', label: 'Never' }
                 ]}
               />
             </RowItem>
           )}
           <RowItem label="Expand tool calls" hint="Open tool groups while they run.">
             <Switch checked={settings.expandToolCalls !== false} onChange={(expandToolCalls) => void update({ expandToolCalls })} label="Expand tool calls" />
+          </RowItem>
+          <RowItem label="Status Bar Type" hint="The word shown while the agent works. With Expand tool calls on, it is the only one.">
+            <Segmented<StatusBarType>
+              value={settings.statusBarType ?? 'planning'}
+              onChange={(statusBarType) => void update({ statusBarType })}
+              options={[
+                { value: 'planning', label: 'Planning Next Moves' },
+                { value: 'working', label: 'Working' },
+                { value: 'thinking', label: 'Thinking' }
+              ]}
+            />
           </RowItem>
           <RowItem label="Fold finished work" hint="Collapse a finished turn's steps.">
             <Switch checked={settings.foldWork} onChange={(foldWork) => void update({ foldWork })} label="Fold finished work" />
@@ -265,8 +294,6 @@ function ModelsSection(): ReactNode {
   const notify = useStore((s) => s.notify)
   // Rebuilt from settings so a custom Images provider's models show up as soon as it is added.
   const imageModels = resolveImageModels(settings)
-  const completionModels = usableUtilityModels(CompletionModel, settings.accounts, unavailableAccounts(settings))
-  const inlineModels = usableUtilityModels(InlineModel, settings.accounts, unavailableAccounts(settings))
   const [name, setName] = useState('')
   const [id, setId] = useState('')
   const [subscription, setSubscription] = useState<Subscription>('Default')
@@ -347,30 +374,6 @@ function ModelsSection(): ReactNode {
         </Card>
       </Section>
 
-      <Section title="Editor" description="Models for editing files.">
-        <Card>
-          <RowItem label="Tab completion" hint="Tab accepts the suggested text.">
-            <Switch checked={settings.tabCompletion !== false} onChange={(tabCompletion) => void update({ tabCompletion })} label="Tab completion" />
-          </RowItem>
-          <RowItem label="Completion model" hint="Writes tab suggestions.">
-            <Select
-              label="Completion model"
-              value={completionModels.some((m) => m.ID === settings.completionModelId) ? (settings.completionModelId as string) : completionModels[0].ID}
-              onChange={(value) => void update({ completionModelId: value })}
-              options={completionModels.map((model) => ({ value: model.ID, label: utilityModelLabel(model) }))}
-            />
-          </RowItem>
-          <RowItem label="Inline edit model" hint="Used by Ctrl+I in the editor.">
-            <Select
-              label="Inline edit model"
-              value={inlineModels.some((m) => m.ID === settings.inlineModelId) ? (settings.inlineModelId as string) : inlineModels[0].ID}
-              onChange={(value) => void update({ inlineModelId: value })}
-              options={inlineModels.map((model) => ({ value: model.ID, label: utilityModelLabel(model) }))}
-            />
-          </RowItem>
-        </Card>
-      </Section>
-
       <Section
         title="Agent models"
         description="Turn a model off to hide it from the model picker."
@@ -437,7 +440,7 @@ function ModelsSection(): ReactNode {
                   <div key={model.key} className="flex h-10 items-center gap-3 px-3.5">
                     <div className="min-w-0 flex-1">
                       <span className={cn('text-[12.5px]', model.enabled ? 'text-fg' : 'text-subtle')}>{model.name}</span>
-                      <span className="ml-2 font-mono text-[11px] text-subtle">{model.id}</span>
+                      <span className="ml-2 font-mono text-[11px] text-subtle">{shownModelId(model.id)}</span>
                     </div>
                     {model.custom && <span className="shrink-0 rounded bg-hover px-1.5 py-px text-[10.5px] text-muted">Custom</span>}
                     {model.custom && settings.customModels.some((entry) => entry.id === model.id && entry.subscription === model.subscription) && (
@@ -535,7 +538,7 @@ function AutoRouterPage({ onBack }: { onBack(): void }): ReactNode {
             <div key={id} className="flex h-10 items-center gap-3 px-3.5">
               <div className="min-w-0 flex-1">
                 <span className="text-[12.5px] text-fg">{nameOf(id)}</span>
-                <span className="ml-2 font-mono text-[11px] text-subtle">{id}</span>
+                <span className="ml-2 font-mono text-[11px] text-subtle">{shownModelId(id)}</span>
               </div>
               <Switch checked={router.tierModels[selected.ID].includes(id)} onChange={(on) => setModel(selected.ID, id, on)} label={`Route ${selected.DisplayName} to ${nameOf(id)}`} />
             </div>
@@ -2087,18 +2090,28 @@ function BrowserSection(): ReactNode {
 
   return (
     <>
+      <Card className="mb-8">
+        <RowItem label="Browser Automation" hint={!settings.browserAgentControl ? 'Agents cannot use a browser' : settings.browserChromeControl ? 'Connected to Browser Tab and Google Chrome' : 'Connected to Browser Tab'}>
+          <Select<'off' | 'tab' | 'chrome'>
+            label="Browser Automation"
+            value={!settings.browserAgentControl ? 'off' : settings.browserChromeControl ? 'chrome' : 'tab'}
+            onChange={(value) => void update({ browserAgentControl: value !== 'off', browserChromeControl: value === 'chrome' })}
+            options={[
+              { value: 'tab', label: 'Browser Tab' },
+              { value: 'chrome', label: 'Browser Tab and Chrome' },
+              { value: 'off', label: 'Off' }
+            ]}
+          />
+        </RowItem>
+        <RowItem label="Open Local Links in Galaxy Code Browser" hint="Automatically open localhost links in the Browser Tab">
+          <Switch checked={settings.browserOpenLocalLinks !== false} onChange={(browserOpenLocalLinks) => void update({ browserOpenLocalLinks })} label="Open Local Links in Galaxy Code Browser" />
+        </RowItem>
+        <RowItem label="Open Web Links in Galaxy Code Browser" hint="Automatically open http and https links in the Browser Tab">
+          <Switch checked={settings.browserOpenLinks !== 'default'} onChange={(on) => void update({ browserOpenLinks: on ? 'built-in' : 'default' })} label="Open Web Links in Galaxy Code Browser" />
+        </RowItem>
+      </Card>
       <Section title="Browsing">
         <Card>
-          <RowItem label="Open links in" hint="Links in messages and documents. Hold Option for the other one.">
-            <Segmented<BrowserLinkTarget>
-              value={settings.browserOpenLinks}
-              onChange={(browserOpenLinks) => void update({ browserOpenLinks })}
-              options={[
-                { value: 'built-in', label: 'Built-in' },
-                { value: 'default', label: 'Default browser' }
-              ]}
-            />
-          </RowItem>
           <RowItem label="Search engine" hint="Answers address bar text that is not a URL.">
             <Select<BrowserSearchEngine>
               label="Search engine"
@@ -2115,13 +2128,6 @@ function BrowserSection(): ReactNode {
           <RowItem label="Block pop-ups" hint="Links that open in a new tab still work. Some sign-in pages need pop-ups.">
             <Switch checked={settings.browserBlockPopups} onChange={(browserBlockPopups) => void update({ browserBlockPopups })} label="Block pop-ups" />
           </RowItem>
-        </Card>
-      </Section>
-      <Section title="Agents" description="What agents can do in the browser.">
-        <Card>
-          <RowItem label="Browser control" hint="Let agents open pages, click and type in the built-in browser and Google Chrome.">
-            <Switch checked={settings.browserAgentControl} onChange={(browserAgentControl) => void update({ browserAgentControl })} label="Browser control" />
-          </RowItem>
           <RowItem label="Save screenshots" hint="After each browser action, keep a PNG with the cursor and glow in the chat's artifacts folder.">
             <Switch checked={settings.saveBrowserScreenshots !== false} onChange={(saveBrowserScreenshots) => void update({ saveBrowserScreenshots })} label="Save screenshots" />
           </RowItem>
@@ -2129,9 +2135,6 @@ function BrowserSection(): ReactNode {
       </Section>
       <Section title="Google Chrome" description="Agents use a separate Chrome profile. Your own tabs, bookmarks and sign-ins are not in it.">
         <Card>
-          <RowItem label="Chrome control" hint={settings.browserAgentControl ? 'Let agents work in Google Chrome when you ask or pick @Chrome.' : 'Turn on Browser control to use this.'}>
-            <Switch checked={settings.browserAgentControl && settings.browserChromeControl} disabled={!settings.browserAgentControl} onChange={(browserChromeControl) => void update({ browserChromeControl })} label="Chrome control" />
-          </RowItem>
           <RowItem label="Agent profile" hint="Open it to sign in to sites before a task. Sign-ins stay for later tasks.">
             <Button size="sm" disabled={chromeBusy !== null} onClick={() => void runChrome('open')}>
               {chromeBusy === 'open' ? <Spinner size={12} /> : 'Open Chrome'}
@@ -2182,7 +2185,40 @@ function BrowserSection(): ReactNode {
           </div>
         </Modal>
       )}
+      <NetworkSection />
     </>
+  )
+}
+
+function NetworkSection(): ReactNode {
+  const notify = useStore((s) => s.notify)
+  const [showDomains, setShowDomains] = useState(false)
+  const [results, setResults] = useState<{ host: string; ok: boolean; ms: number; error?: string }[] | null>(null)
+  const [running, setRunning] = useState(false)
+  const diagnose = async (): Promise<void> => {
+    setRunning(true)
+    try { setResults(await window.galaxy.browser.diagnose()) } catch (err) { notify(cleanError(err), 'error') } finally { setRunning(false) }
+  }
+  return (
+    <Section title="Network">
+      <Card>
+        <RowItem label="Required Domains" hint="These domains must be accessible for Galaxy Code to function. Add them to your firewall or proxy allowlist.">
+          <Button size="sm" variant="ghost" onClick={() => { void navigator.clipboard.writeText(REQUIRED_DOMAINS.join('\n')); notify('Domains copied') }}>Copy Domains</Button>
+          <Button size="sm" variant="ghost" onClick={() => setShowDomains(!showDomains)}>{showDomains ? 'Hide' : 'Show'}</Button>
+        </RowItem>
+        {showDomains && <div className="selectable px-3 py-2.5 font-mono text-[12px] leading-relaxed text-muted">{REQUIRED_DOMAINS.map((host) => <div key={host}>{host}</div>)}</div>}
+        <RowItem label="Network Diagnostics" hint="Check network connectivity to all Galaxy Code services">
+          <Button size="sm" variant="ghost" disabled={running} onClick={() => void diagnose()}>{running ? <Spinner size={12} /> : 'Run Diagnostic'}</Button>
+        </RowItem>
+        {results && <div className="px-3 py-2.5 text-[12.5px]">{results.map((result) => (
+          <div key={result.host} className="flex h-6 items-center gap-2">
+            <span className={cn('h-2 w-2 shrink-0 rounded-full', result.ok ? 'bg-[#22a55b]' : 'bg-[#e5484d]')} />
+            <span className="font-mono text-fg">{result.host}</span>
+            <span className="ml-auto truncate text-muted" title={result.error}>{result.ok ? `${result.ms} ms` : result.error ?? 'Failed'}</span>
+          </div>
+        ))}</div>}
+      </Card>
+    </Section>
   )
 }
 
@@ -2342,6 +2378,7 @@ export function SettingsPage(): ReactNode {
   const savedWidth = useStore((s) => s.settings.sidebarWidth)
   const updateSettings = useStore((s) => s.updateSettings)
   const [width, setWidth] = useState(savedWidth)
+  const [query, setQuery] = useState('')
   useEffect(() => setWidth(savedWidth), [savedWidth])
   const close = useCallback(() => useStore.setState({ settingsOpen: null }), [])
   useEffect(() => {
@@ -2356,31 +2393,35 @@ export function SettingsPage(): ReactNode {
   return (
     // No background of its own: the app behind hides, so the window's see-through tint carries through here too.
     <div className="fixed inset-0 z-30 flex text-fg">
-      <nav className="sidebar-surface flex shrink-0 flex-col gap-0.5 px-2.5 pb-3" style={{ width }}>
+      <nav className="settings-nav sidebar-surface flex shrink-0 flex-col gap-0.5 px-2.5 pb-3" style={{ width }}>
         <div className={cn('drag h-[46px] shrink-0', platform === 'darwin' && 'ml-[74px]')} />
         <button
           type="button"
           onClick={close}
-          className="no-drag mb-3 flex h-[30px] items-center gap-2 rounded-md px-2 text-left text-[12.5px] text-muted transition-colors hover:bg-hover hover:text-fg"
+          className="no-drag mb-1.5 flex h-[30px] items-center gap-2.5 rounded-lg px-2 text-left text-[13px] text-muted transition-colors hover:bg-hover hover:text-fg"
         >
-          <ArrowLeft size={14} />
-          Back to app
+          <span className="flex w-4 shrink-0 justify-center"><ArrowLeft size={14} /></span>
+          Back
         </button>
-        {SECTIONS.map((entry) => {
+        <label className="no-drag mb-3 flex h-[30px] items-center gap-2.5 rounded-lg border border-line bg-elev px-[7px] text-muted">
+          <span className="flex w-4 shrink-0 justify-center"><Search size={14} /></span>
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search Settings" aria-label="Search Settings" className="min-w-0 flex-1 bg-transparent text-[13px] text-fg outline-none placeholder:text-subtle" />
+        </label>
+        {SECTIONS.filter((entry) => entry.label.toLowerCase().includes(query.trim().toLowerCase())).map((entry) => {
           const Icon = entry.icon
           return (
             <Fragment key={entry.id}>
-              {entry.dividerBefore && <div className="mx-2 my-1.5 h-px shrink-0 bg-line" />}
+              {entry.dividerBefore && !query && <div className="h-3 shrink-0" />}
               <button
                 type="button"
                 onClick={() => useStore.setState({ settingsOpen: entry.id })}
                 className={cn(
-                  'flex h-[30px] items-center gap-2 rounded-md px-2 text-left text-[12.5px] transition-colors',
-                  section === entry.id ? 'bg-active text-fg' : 'text-muted hover:bg-hover hover:text-fg'
+                  'flex h-[30px] items-center gap-2.5 rounded-lg px-2 text-left text-[13px] transition-colors',
+                  section === entry.id ? 'bg-active text-fg' : 'text-fg/80 hover:bg-hover hover:text-fg'
                 )}
               >
-                <Icon size={14} />
-                {entry.label}
+                <span className="flex w-4 shrink-0 justify-center"><Icon size={14} /></span>
+                <span className="min-w-0 truncate">{entry.label}</span>
                 {entry.beta && <BetaBadge />}
               </button>
             </Fragment>
@@ -2388,10 +2429,10 @@ export function SettingsPage(): ReactNode {
         })}
       </nav>
       <Resizer gutter={width} width={width} min={SIDEBAR_MIN_WIDTH} max={SIDEBAR_MAX_WIDTH} direction={1} onChange={setWidth} onCommit={(next) => void updateSettings({ sidebarWidth: Math.round(next) })} />
-      <main className="settings-surface m-1.5 min-w-0 flex-1 overflow-hidden rounded-xl shadow-[0_0_0_1px_var(--border)]">
+      <main className="settings-surface min-w-0 flex-1 overflow-hidden">
         <div className="h-full overflow-y-auto">
-          <div className="mx-auto w-full max-w-[720px] px-8 pb-12 pt-10">
-            <h2 className="mb-6 flex items-center gap-2 text-[19px] font-semibold text-fg">
+          <div className="mx-auto w-full max-w-[700px] px-8 pb-12 pt-12">
+            <h2 className="mb-4 flex items-center gap-2 px-2 text-[17px] font-medium text-fg">
               {SECTIONS.find((entry) => entry.id === section)?.label}
               {SECTIONS.find((entry) => entry.id === section)?.beta && <BetaBadge />}
             </h2>
@@ -2411,6 +2452,7 @@ export function SettingsPage(): ReactNode {
               </>
             )}
             {section === 'browser' && <BrowserSection />}
+            {section === 'ai' && <AiFeaturesSection />}
             {section === 'computer' && <ComputerSection />}
             {section === 'appContext' && <AppContextSection />}
           </div>
@@ -2421,3 +2463,69 @@ export function SettingsPage(): ReactNode {
 }
 
 export { cleanError }
+
+function AiFeaturesSection(): ReactNode {
+  const settings = useStore((s) => s.settings)
+  const update = useStore((s) => s.updateSettings)
+  const completionModels = usableUtilityModels(CompletionModel, settings.accounts, unavailableAccounts(settings))
+  const inlineModels = usableUtilityModels(InlineModel, settings.accounts, unavailableAccounts(settings))
+  const [ignored, setIgnored] = useState(settings.tabIgnoredFiles ?? '')
+  useEffect(() => setIgnored(settings.tabIgnoredFiles ?? ''), [settings.tabIgnoredFiles])
+  const tab = settings.tabCompletion !== false
+  return (
+    <>
+      <Section title="Tab">
+        <Card>
+          <RowItem label="Galaxy Code Tab" hint="Context-aware, multi-line suggestions around your cursor based on recent edits">
+            <Switch checked={tab} onChange={(tabCompletion) => void update({ tabCompletion })} label="Galaxy Code Tab" />
+          </RowItem>
+          <RowItem label="Partial Accepts" hint="Accept the next word of a suggestion via ⌘→">
+            <Switch checked={settings.tabPartialAccepts === true} disabled={!tab} onChange={(tabPartialAccepts) => void update({ tabPartialAccepts })} label="Partial Accepts" />
+          </RowItem>
+          <RowItem label="Suggestions While Commenting" hint="Allow Tab to trigger while in a comment region">
+            <Switch checked={settings.tabInComments !== false} disabled={!tab} onChange={(tabInComments) => void update({ tabInComments })} label="Suggestions While Commenting" />
+          </RowItem>
+          <RowItem label="Whitespace-Only Suggestions" hint="Suggest edits like new lines and indentation that modify whitespace only">
+            <Switch checked={settings.tabWhitespaceOnly === true} disabled={!tab} onChange={(tabWhitespaceOnly) => void update({ tabWhitespaceOnly })} label="Whitespace-Only Suggestions" />
+          </RowItem>
+          <RowItem label="Imports" hint="Automatically import necessary modules for TypeScript">
+            <Switch checked={settings.tabImports !== false} disabled={!tab} onChange={(tabImports) => void update({ tabImports })} label="Imports" />
+          </RowItem>
+          <RowItem label={<span className="flex items-center gap-1.5">Auto Import for Python <BetaBadge /></span>} hint="Enable auto import for Python. This is a beta feature.">
+            <Switch checked={settings.tabPythonImports === true} disabled={!tab} onChange={(tabPythonImports) => void update({ tabPythonImports })} label="Auto Import for Python" />
+          </RowItem>
+          <RowItem label="Ignored Files" hint="Glob patterns for files where Galaxy Code Tab will not suggest">
+            <input
+              value={ignored}
+              onChange={(event) => setIgnored(event.target.value)}
+              onBlur={() => { if (ignored !== (settings.tabIgnoredFiles ?? '')) void update({ tabIgnoredFiles: ignored }) }}
+              placeholder="e.g., *.md, **/generated/**"
+              aria-label="Ignored Files"
+              className="h-7 w-[180px] rounded-md border border-line bg-elev px-2 text-[12px] text-fg outline-none placeholder:text-subtle focus:border-line-strong"
+            />
+          </RowItem>
+          <RowItem label="Tab Model" hint="Writes tab suggestions">
+            <Select
+              label="Tab Model"
+              value={completionModels.some((m) => m.ID === settings.completionModelId) ? (settings.completionModelId as string) : completionModels[0].ID}
+              onChange={(value) => void update({ completionModelId: value })}
+              options={completionModels.map((model) => ({ value: model.ID, label: utilityModelLabel(model) }))}
+            />
+          </RowItem>
+        </Card>
+      </Section>
+      <Section title="Inline Edit">
+        <Card>
+          <RowItem label="Inline Edit Model" hint="Used by Ctrl+I in the editor">
+            <Select
+              label="Inline Edit Model"
+              value={inlineModels.some((m) => m.ID === settings.inlineModelId) ? (settings.inlineModelId as string) : inlineModels[0].ID}
+              onChange={(value) => void update({ inlineModelId: value })}
+              options={inlineModels.map((model) => ({ value: model.ID, label: utilityModelLabel(model) }))}
+            />
+          </RowItem>
+        </Card>
+      </Section>
+    </>
+  )
+}

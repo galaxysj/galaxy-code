@@ -7,6 +7,10 @@ import { StartPage } from './StartPage'
 import { VisualViewBody } from './VisualView'
 import hljs from 'highlight.js/lib/common'
 import { unavailableAccounts } from '@shared/catalog'
+import { ChatMenuDivider, ChatMenuRow } from './ChatMenu'
+import { PLAN_FILE, planInfo } from '../lib/plan'
+import { BuildButton } from './PlanReview'
+import { ModelPicker } from './ModelPicker'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
@@ -16,19 +20,17 @@ import {
   ArrowRight,
   ChevronDown,
   Copy,
-  Pin,
-  Pencil,
   Code,
   ExternalLink,
   Eye,
   FileDiff as FileDiffIcon,
   FileQuestion,
   Camera,
+  ChevronRight,
   File as FileIcon,
   FileText,
   FolderOpen,
   Globe,
-  Hammer,
   Layers,
   ListTodo,
   MessageSquareDiff,
@@ -50,11 +52,16 @@ import {
   RotateCw,
   Scaling,
   Search,
-  X
+  X,
+  Bot,
+  Laptop,
+  Maximize2,
+  Minimize2,
+  PanelLeft
 } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import type { FileView, FileDiff } from '@shared/types'
+import type { FileView, FileDiff, ToolItem } from '@shared/types'
 import type { ReviewCommit } from '@shared/api'
 import { isReviewTextDiff } from '@shared/review'
 import { basename, cn, formatBytes, languageForPath, plural, relativeTo } from '../lib/utils'
@@ -64,7 +71,7 @@ import { Markdown } from './Markdown'
 import { Button, CopyButton, Dropdown, IconButton, MenuItem, MenuSeparator, Popover, Segmented, Spinner, TabFavicon, usePopoverShown, type DropdownOption } from './ui'
 import { DiffView, DiffStat } from './DiffView'
 import { AgentTimeline } from './timeline/Timeline'
-import { ProjectFilesPane } from './ProjectFiles'
+import { FileIcon as ProjectFileIcon, ProjectFilesPane } from './ProjectFiles'
 import { CodeEditor, InlineEditBox } from './CodeEditor'
 import { InlineModel, usableUtilityModels } from '@shared/models'
 import { CloseSideChatDialog, SideChatPane } from './SideChat'
@@ -510,22 +517,6 @@ function SourceView({ content, path, line }: { content: string; path: string; li
   )
 }
 
-/** The plan written in Plan mode is plan.md in the chat's artifacts folder. */
-const PLAN_FILE = /[/\\]\.galaxy[/\\][^/\\]+[/\\]artifacts[/\\]plan\.md$/i
-
-/** Sends the saved plan to the agent, without a mode, so it starts carrying it out. */
-async function buildPlan(path: string, root: string | null): Promise<void> {
-  const state = useStore.getState()
-  const view = await window.galaxy.files.read(path)
-  if (view.kind !== 'text' || !view.content?.trim()) {
-    state.notify('The plan file is empty or could not be read.', 'error')
-    return
-  }
-  const name = root && path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path
-  state.setComposerMode(state.activeChatId ?? 'new', undefined)
-  await state.send(`Build the plan in \`${name}\`. Follow it step by step and verify the result.\n\n${view.content.trim()}`, [], undefined, false, undefined, path)
-}
-
 function FilePane({ file, visible, root }: { file: OpenFile; visible: boolean; root: string | null }): ReactNode {
   const homeDir = useStore((s) => s.homeDir)
   const [view, setView] = useState<FileView | null>(null)
@@ -599,7 +590,10 @@ function FilePane({ file, visible, root }: { file: OpenFile; visible: boolean; r
   const tasksFile = isTasksArtifact(file.path)
   /** A document the agent wrote: its front matter is hidden, and `user-editable: false` makes it read-only. */
   const document = isDocumentArtifact(file.path) && view?.kind === 'text'
-  const front = document ? parseFrontMatter(view?.content ?? '') : null
+  /** The plan from Plan mode: its front matter is hidden too, and its header leads to Build. */
+  const planFile = PLAN_FILE.test(file.path) && view?.kind === 'text'
+  const front = document || planFile ? parseFrontMatter(view?.content ?? '') : null
+  const projectName = useStore((s) => s.projects.find((project) => project.id === s.chats[s.activeChatId ?? '']?.projectId)?.name ?? null)
   const locked = document && !userEditable(view?.content ?? '')
   /** A Visual View: an HTML page the agent wrote, shown in the app's Chromium view. Its name comes from the galaxy-artifact-name meta tag. */
   const visual = isVisualArtifact(file.path) && view?.kind === 'text'
@@ -616,7 +610,14 @@ function FilePane({ file, visible, root }: { file: OpenFile; visible: boolean; r
   return (
     <div className={cn('flex h-full flex-col', !visible && 'hidden')}>
       <div className="flex h-10 shrink-0 items-center gap-1 border-b border-line pl-3 pr-2">
-        {artifact ? (
+        {planFile ? (
+          <span className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-muted">
+            {projectName && <><span className="shrink-0">{projectName}</span><ChevronRight size={12} className="shrink-0 text-subtle" /></>}
+            <span className="shrink-0">Plans</span>
+            <ChevronRight size={12} className="shrink-0 text-subtle" />
+            <span className="min-w-0 truncate text-fg">{planInfo(view?.content ?? '').name}</span>
+          </span>
+        ) : artifact ? (
           <span className="min-w-0 truncate text-[12.5px] font-medium text-fg">{front?.meta.name || visualName || artifactTitle(file.path)}</span>
         ) : (
           <span className="min-w-0 truncate font-mono text-[11.5px] text-muted" title={file.path}>
@@ -630,8 +631,8 @@ function FilePane({ file, visible, root }: { file: OpenFile; visible: boolean; r
         )}
         {dirty && <span className="shrink-0 px-1 text-[11px] text-muted" title="Unsaved changes. Press Ctrl+S to save.">Edited</span>}
         <span className="flex-1" />
-        {view && view.kind !== 'missing' && <span className="shrink-0 px-1 text-[11px] text-subtle">{formatBytes(view.size)}</span>}
-        {hasPreview && view?.content !== undefined && (
+        {!planFile && view && view.kind !== 'missing' && <span className="shrink-0 px-1 text-[11px] text-subtle">{formatBytes(view.size)}</span>}
+        {!planFile && hasPreview && view?.content !== undefined && (
           <Segmented<'preview' | 'source'>
             size="sm"
             value={mode}
@@ -642,11 +643,11 @@ function FilePane({ file, visible, root }: { file: OpenFile; visible: boolean; r
             ]}
           />
         )}
-        {view?.content !== undefined && <CopyButton text={view.content} label="Copy contents" />}
-        <IconButton label="Reload" size="sm" onClick={() => setReload((n) => n + 1)}>
+        {!planFile && view?.content !== undefined && <CopyButton text={view.content} label="Copy contents" />}
+        {!planFile && <IconButton label="Reload" size="sm" onClick={() => setReload((n) => n + 1)}>
           <RotateCw size={12.5} />
-        </IconButton>
-        {artifact ? (
+        </IconButton>}
+        {planFile ? null : artifact ? (
           <>
             <IconButton label="Save a copy" size="sm" onClick={() => void window.galaxy.files.saveCopy(file.path, basename(file.path)).then((saved) => { if (saved) useStore.getState().notify(`Saved a copy to ${saved}`, 'info') }).catch((error: unknown) => useStore.getState().notify(String(error), 'error'))}>
               <Download size={13} />
@@ -665,19 +666,15 @@ function FilePane({ file, visible, root }: { file: OpenFile; visible: boolean; r
             </IconButton>
           </>
         )}
-        {artifact && (
+        {artifact && !planFile && (
           <Button size="sm" className="ml-0.5" title="Write the message and send it with your comments" onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); setSending((current) => current ? null : { x: box.right - 300, y: box.bottom + 6 }) }}>
             Comment
           </Button>
         )}
         {sending && <CommentBox send x={sending.x} y={sending.y} title="Message" onClose={() => setSending(null)} onSubmit={(note) => { const state = useStore.getState(); const key = state.activeChatId ?? 'new'; const current = state.composerText[key] ?? ''; state.setComposerText(key, current ? `${current.replace(/\s+$/, '')}\n${note.trim()}` : note.trim()) }} />}
         {commenting && <CommentBox x={commenting.x} y={commenting.y} title={`Comment on ${front?.meta.name || visualName || artifactTitle(file.path)}`} onClose={() => setCommenting(null)} onSubmit={(note) => addComment({ source: front?.meta.name || visualName || artifactTitle(file.path) || basename(file.path), note })} />}
-        {PLAN_FILE.test(file.path) && view?.kind === 'text' && (
-          <Button variant="primary" size="sm" className="ml-1" disabled={dirty} title={dirty ? 'Save the plan before building' : 'Send this plan to the agent and start building'} onClick={() => void buildPlan(file.path, root)}>
-            <Hammer size={12.5} />
-            Build
-          </Button>
-        )}
+        {planFile && <span className="plan-model flex min-w-0 items-center"><ModelPicker /></span>}
+        {planFile && <span className={cn('ml-1', dirty && 'pointer-events-none opacity-50')} title={dirty ? 'Save the plan before building' : undefined}><BuildButton path={file.path} root={root} size="sm" openable={false} square /></span>}
       </div>
       <div className="min-h-0 flex-1">
         {!view ? (
@@ -870,6 +867,8 @@ function TerminalPane({ tab, visible }: { tab: WorkspaceTab; visible: boolean })
     })
     const update = (): void => {
       const light = document.documentElement.dataset.theme === 'light'
+      // The padding around the canvas takes the same color, so the terminal reads as one surface.
+      if (host.current) host.current.style.background = light ? '#ffffff' : '#1a1a1a'
       term.options.theme = {
         background: light ? '#ffffff' : '#1a1a1a',
         foreground: light ? '#26251e' : '#e7e7e5',
@@ -1251,6 +1250,10 @@ function ReviewPane({ tab, visible }: { tab: WorkspaceTab; visible: boolean }): 
   )
 }
 
+/** A file cut or copied from a tab's menu, waiting for Paste. */
+let fileClipboard: { projectId: string; path: string; relativePath: string; cut: boolean } | null = null
+const REVEAL_LABEL = /Mac/i.test(navigator.platform) ? 'Reveal in Finder' : 'Show in Folder'
+
 export function SidePanel({ root, covered }: { root: string | null; covered: boolean }): ReactNode {
   const tab = useStore((s) => s.panelTab)
   const newUi = useStore((s) => s.settings.newUi)
@@ -1261,11 +1264,79 @@ export function SidePanel({ root, covered }: { root: string | null; covered: boo
   const createTab = useStore((s) => s.createPanelTab)
   const setPanel = useStore((s) => s.setPanel)
   const updateTab = useStore((s) => s.updatePanelTab)
-  const moveTab = useStore((s) => s.movePanelTab)
   const duplicateTab = useStore((s) => s.duplicatePanelTab)
   const reloadTab = useStore((s) => s.reloadPanelTab)
   const chats = useStore((s) => s.chats)
   const strip = useRef<HTMLDivElement>(null)
+  const maximized = useStore((s) => s.panelMaximized)
+  const sidebarOpen = useStore((s) => s.sidebarOpen)
+  const chatTabActive = useStore((s) => s.chatTabActive)
+  const activeChat = useStore((s) => (s.activeChatId ? s.chats[s.activeChatId] : undefined))
+  const mainAgent = useStore((s) => s.mainAgent)
+  const chatItems = useStore((s) => (s.activeChatId ? s.items[s.activeChatId] : undefined))
+  // While maximized, each of the chat's subagents is a tab after the chat's own.
+  const subagentTabs = useMemo(() => (chatItems ?? []).filter((item): item is ToolItem => item.kind === 'tool' && item.tool === 'agent' && !item.parentId), [chatItems])
+  const reorderTab = useStore((s) => s.reorderPanelTab)
+  // Dragging a tab, as in Cursor: the tab lifts with a shadow and follows the pointer, and the others slide aside to show where it lands.
+  const [drag, setDrag] = useState<{ id: string; dx: number; to: number } | null>(null)
+  const dragMoved = useRef(false)
+  const dragGeometry = useRef<{ from: number; width: number; centers: number[]; min: number; max: number }>({ from: 0, width: 0, centers: [], min: 0, max: 0 })
+  const startTabDrag = (event: ReactPointerEvent<HTMLDivElement>, id: string): void => {
+    if (event.button !== 0 || renaming === id || (event.target as HTMLElement).closest('[aria-label^="Close"]')) return
+    const nodes = [...(strip.current?.querySelectorAll<HTMLElement>('[data-tab-id]:not([data-tab-id="chat"])') ?? [])]
+    const from = nodes.findIndex((node) => node.dataset.tabId === id)
+    if (from < 0) return
+    const boxes = nodes.map((node) => node.getBoundingClientRect())
+    const gap = boxes[1] ? boxes[1].left - boxes[0].right : 2
+    dragGeometry.current = { from, width: boxes[from].width + gap, centers: boxes.map((box) => box.left + box.width / 2), min: boxes[0].left - boxes[from].left, max: boxes[boxes.length - 1].right - boxes[from].right }
+    const startX = event.clientX
+    dragMoved.current = false
+    let current: { id: string; dx: number; to: number } | null = null
+    const move = (moveEvent: PointerEvent): void => {
+      const raw = moveEvent.clientX - startX
+      if (!dragMoved.current && Math.abs(raw) < 4) return
+      dragMoved.current = true
+      const { centers, min, max } = dragGeometry.current
+      const dx = Math.max(min, Math.min(max, raw))
+      const center = centers[from] + dx
+      // Where it lands among the other tabs: before the first whose middle is right of the dragged tab's middle.
+      const to = centers.filter((value, index) => index !== from && value < center).length
+      current = { id, dx, to }
+      setDrag(current)
+    }
+    const up = (): void => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      if (current) {
+        const others = tabs.filter((tab) => tab.id !== id)
+        reorderTab(id, others[current.to]?.id ?? null)
+      }
+      setDrag(null)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+  // `translate`, not `transform`: the tab-enter animation keeps holding `transform` after it ends.
+  /** The dragged tab follows the pointer; the tabs it passes slide one slot the other way. */
+  const tabShift = (id: string): CSSProperties => {
+    if (!drag) return {}
+    const { from, width } = dragGeometry.current
+    if (id === drag.id) return { translate: `${drag.dx}px 0`, transition: 'none' }
+    const index = tabs.findIndex((tab) => tab.id === id)
+    const shift = from < drag.to && index > from && index <= drag.to ? -width : from > drag.to && index >= drag.to && index < from ? width : 0
+    return { translate: `${shift}px 0`, transition: 'translate 150ms ease' }
+  }
+  const platform = useStore((s) => s.platform)
+  // ⌘⇧Enter toggles the panel filling the window.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (covered || !(event.metaKey || event.ctrlKey) || !event.shiftKey || event.key !== 'Enter') return
+      event.preventDefault()
+      useStore.setState((s) => ({ panelMaximized: !s.panelMaximized }))
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [covered])
   const contextAnchor = useRef<HTMLDivElement>(null)
   const [context, setContext] = useState<{ id: string; x: number; y: number } | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
@@ -1279,8 +1350,69 @@ export function SidePanel({ root, covered }: { root: string | null; covered: boo
   }, [tabs])
   const icons = { desktop: AppWindow, browser: Globe, file: FileText, files: FolderOpen, terminal: SquareTerminal, review: GitCompare, agent: PanelRight, side: MessagesSquare, artifacts: Layers }
   const contextTab = tabs.find((entry) => entry.id === context?.id)
-  const titleFor = (entry: PanelTab): string => (entry.type === 'file' && (['Plan', 'Task'].includes(artifactTitle(entry.path) ?? '') || isScreenshotArtifact(entry.path)) ? artifactTitle(entry.path) : null) ?? entry.customTitle ?? (entry.type === 'browser' ? browserStates[entry.id]?.title || (browserStates[entry.id]?.url ? browserStates[entry.id].url : 'New tab') : entry.type === 'side' && chats[entry.chatId] && chats[entry.chatId].title !== 'New chat' ? chats[entry.chatId].title : entry.title)
-  const commitRename = (): void => { if (renaming && renameValue.trim()) updateTab(renaming, { customTitle: renameValue.trim() }); setRenaming(null) }
+  const titleFor = (entry: PanelTab): string => (entry.type === 'file' && (['Plan', 'Task'].includes(artifactTitle(entry.path) ?? '') || isScreenshotArtifact(entry.path)) ? artifactTitle(entry.path) : null) ?? entry.customTitle ?? (entry.type === 'browser' ? browserStates[entry.id]?.title || (browserStates[entry.id]?.url ? browserStates[entry.id].url : 'New tab') : entry.type === 'side' && chats[entry.chatId] && chats[entry.chatId].title !== 'New chat' ? chats[entry.chatId].title : entry.type === 'files' && entry.path ? entry.path.split('/').pop() ?? entry.title : entry.title)
+  /** The file a tab shows: a file tab's own, or the one open in a Files tab. Project actions need it inside a project. */
+  type TabFile = { tab: PanelTab; path: string; projectId: string | null; chatId: string | null; relativePath: string | null }
+  const tabFile = (entry: PanelTab): TabFile | null => {
+    const inside = (path: string, base: string | null | undefined): string | null => base && path.startsWith(`${base}/`) ? path.slice(base.length + 1) : null
+    if (entry.type === 'files') return entry.path ? { tab: entry, path: entry.path, projectId: entry.projectId, chatId: entry.chatId, relativePath: inside(entry.path, entry.root) } : null
+    if (entry.type !== 'file') return null
+    const projectId = activeChat?.projectId ?? null
+    return { tab: entry, path: entry.path, projectId, chatId: activeChat?.id ?? null, relativePath: projectId ? inside(entry.path, root) : null }
+  }
+  const fileError = (error: unknown): void => useStore.getState().notify(cleanError(error), 'error')
+  /** Points the tab at a new path, or at none when the file is gone. A Files tab keeps its tree and reloads it. */
+  const retarget = (file: TabFile, path: string | null): void => {
+    if (file.tab.type === 'files') updateTab(file.tab.id, { path: path ?? undefined, nonce: (file.tab.nonce ?? 0) + 1 })
+    else { closeTab(file.tab.id); if (path) useStore.getState().openFile(path) }
+  }
+  const renameFile = async (file: TabFile, name: string): Promise<void> => {
+    if (!file.relativePath || !file.projectId) return
+    try {
+      const renamed = await window.galaxy.files.renameEntry(file.projectId, file.relativePath, name, file.chatId ?? undefined)
+      if (renamed.path !== file.path) retarget(file, renamed.path)
+    } catch (error) { fileError(error) }
+  }
+  const deleteFile = async (file: TabFile): Promise<void> => {
+    if (!file.relativePath || !file.projectId) return
+    try {
+      await window.galaxy.files.trashEntry(file.projectId, file.relativePath, file.chatId ?? undefined)
+      retarget(file, null)
+      useStore.getState().notify(`Moved ${file.path.split('/').pop()} to the Trash.`)
+    } catch (error) { fileError(error) }
+  }
+  /** Pastes the cut or copied file next to `file`. A cut file is moved: copied, then the original goes to the Trash. */
+  const pasteFile = async (file: TabFile): Promise<void> => {
+    const clip = fileClipboard
+    if (!clip || file.relativePath === null || !file.projectId || clip.projectId !== file.projectId) return
+    const folder = file.relativePath.includes('/') ? file.relativePath.slice(0, file.relativePath.lastIndexOf('/')) : ''
+    try {
+      const [copied] = await window.galaxy.files.copyEntries(file.projectId, [clip.relativePath], folder, file.chatId ?? undefined)
+      if (clip.cut) {
+        await window.galaxy.files.trashEntry(file.projectId, clip.relativePath, file.chatId ?? undefined)
+        fileClipboard = null
+        const old = tabs.find((item) => item.type === 'file' && item.path === clip.path)
+        if (old) closeTab(old.id)
+      }
+      if (copied) {
+        if (file.tab.type === 'files') updateTab(file.tab.id, { path: copied.path, nonce: (file.tab.nonce ?? 0) + 1 })
+        else useStore.getState().openFile(copied.path)
+      }
+    } catch (error) { fileError(error) }
+  }
+  const copyText = (text: string): void => {
+    void navigator.clipboard.writeText(text).then(() => useStore.getState().notify('Copied to the clipboard.'), () => useStore.getState().notify('Could not copy to the clipboard.', 'error'))
+  }
+  const commitRename = (): void => {
+    const entry = tabs.find((item) => item.id === renaming)
+    const value = renameValue.trim()
+    const file = entry ? tabFile(entry) : null
+    if (entry && value) {
+      if (file?.relativePath) void renameFile(file, value)
+      else updateTab(entry.id, { customTitle: value })
+    }
+    setRenaming(null)
+  }
   const act = (action: () => void): void => { setContext(null); action() }
   useEffect(() => {
     const el = strip.current
@@ -1305,23 +1437,48 @@ export function SidePanel({ root, covered }: { root: string | null; covered: boo
 
   return (
     <div className={cn('flex h-full min-w-0 flex-col bg-bg', newUi && 'chat-surface')}>
-      <div className="relative flex h-[46px] shrink-0 items-center gap-1 border-b border-line bg-bg px-2">
+      <div className={cn('relative flex h-[46px] shrink-0 items-center gap-1 border-b border-line bg-bg px-2', maximized && !sidebarOpen && platform === 'darwin' && 'pl-[80px]')}>
+        {/* Maximized, the chat header is hidden, so its Show sidebar button moves here, clear of the traffic lights. */}
+        {maximized && !sidebarOpen && (
+          <IconButton label="Show sidebar" className="no-drag shrink-0" onClick={() => useStore.setState({ sidebarOpen: true })}>
+            <PanelLeft size={15} />
+          </IconButton>
+        )}
         <div ref={strip} className="panel-tab-strip no-drag relative flex min-w-0 items-center gap-0.5 overflow-x-auto py-1.5 px-px">
+          {maximized && activeChat && (
+            <div data-tab-id="chat" className={cn('tab-enter flex h-8 shrink-0 items-center rounded-lg px-2.5 text-[13px] transition-colors', chatTabActive && !mainAgent ? 'bg-hover text-fg' : 'text-muted hover:bg-hover/60 hover:text-fg')} style={{ flex: '0 1 auto', width: 140, minWidth: 72 }}>
+              <button type="button" onClick={() => useStore.setState({ chatTabActive: true, mainAgent: null })} className="flex h-full min-w-0 flex-1 items-center gap-2" title={activeChat.title}>
+                {activeChat.worktree ? <GitBranch size={14} className="shrink-0" /> : <Laptop size={14} className="shrink-0" />}
+                <span className="min-w-0 truncate">{activeChat.title}</span>
+              </button>
+            </div>
+          )}
+          {maximized && activeChat && subagentTabs.map((agent) => (
+            <div key={agent.id} data-tab-id="chat" className={cn('tab-enter flex h-8 items-center rounded-lg px-2.5 text-[13px] transition-colors', chatTabActive && mainAgent === agent.id ? 'bg-hover text-fg' : 'text-muted hover:bg-hover/60 hover:text-fg')} style={{ flex: '0 1 auto', width: 140, minWidth: 72 }}>
+              <button type="button" onClick={() => useStore.setState({ chatTabActive: true, mainAgent: agent.id })} className="flex h-full min-w-0 flex-1 items-center gap-2" title={agent.title}>
+                <Bot size={14} className={cn('shrink-0', agent.status === 'running' && 'animate-pulse')} />
+                <span className="min-w-0 truncate">{agent.title}</span>
+              </button>
+            </div>
+          ))}
           {tabs.map((entry) => {
             const Icon = entry.type === 'file' && /[/\\]galaxy-code[/\\]bg-[^/\\]+\.log$/.test(entry.path) ? SquareTerminal : entry.type === 'file' && artifactTitle(entry.path) ? (artifactTitle(entry.path) === 'Plan' ? FileText : artifactTitle(entry.path) === 'Task' ? ListTodo : isScreenshotArtifact(entry.path) ? Camera : isVisualArtifact(entry.path) ? Eye : FileIcon) : icons[entry.type]
             const title = titleFor(entry)
-            const active = activeTab === entry.id
+            const active = activeTab === entry.id && !(maximized && chatTabActive)
             return (
             <div
               key={entry.id}
               data-tab-id={entry.id}
+              onPointerDown={(event) => startTabDrag(event, entry.id)}
+              onClickCapture={(event) => { if (dragMoved.current) { event.stopPropagation(); event.preventDefault(); dragMoved.current = false } }}
               onContextMenu={(event) => { event.preventDefault(); setContext({ id: entry.id, x: event.clientX, y: event.clientY }) }}
-              className={cn('tab-enter group/tab flex h-8 items-center rounded-lg px-2.5 text-[13px] transition-colors', active ? 'relative bg-hover text-fg' : 'text-muted hover:bg-hover/60 hover:text-fg')}
-              style={entry.pinned ? { flex: '0 0 54px', width: 54 } : { flex: '0 1 auto', width: 140, minWidth: 72 }}
+              className={cn('tab-enter group/tab flex h-8 items-center rounded-lg px-2.5 text-[13px] transition-colors', active ? 'relative bg-hover text-fg' : 'text-muted hover:bg-hover/60 hover:text-fg', drag?.id === entry.id && 'relative z-10 bg-elev text-fg shadow-[0_4px_14px_rgb(0_0_0/0.18)]')}
+              data-dragging={drag?.id === entry.id || undefined}
+              style={{ flex: '0 1 auto', width: 140, minWidth: 72, ...tabShift(entry.id) }}
             >
               {renaming === entry.id ? <input autoFocus value={renameValue} aria-label="Tab name" onChange={(event) => setRenameValue(event.target.value)} onBlur={commitRename} onKeyDown={(event) => { if (event.key === 'Enter') commitRename(); if (event.key === 'Escape') setRenaming(null) }} className="min-w-0 flex-1 rounded border border-line-strong bg-elev px-1 text-[12px] text-fg" /> : <button type="button" onClick={() => setPanel(true, entry.id)} className="flex h-full min-w-0 flex-1 items-center gap-2" title={title}>
-                {entry.type === 'browser' ? <TabFavicon src={browserStates[entry.id]?.favicon} /> : entry.type === 'desktop' && entry.icon ? <img src={entry.icon} alt="" className="h-[14px] w-[14px] shrink-0" /> : <Icon size={14} className="shrink-0" />}
-                {!entry.pinned && <span className="min-w-0 truncate">{title}</span>}
+                {entry.type === 'browser' ? <TabFavicon src={browserStates[entry.id]?.favicon} /> : entry.type === 'desktop' && entry.icon ? <img src={entry.icon} alt="" className="h-[14px] w-[14px] shrink-0" /> : entry.type === 'files' && entry.path ? <ProjectFileIcon name={entry.path.split('/').pop() ?? ''} /> : <Icon size={14} className="shrink-0" />}
+                <span className="min-w-0 truncate">{title}</span>
               </button>}
               <button
                 type="button"
@@ -1336,27 +1493,50 @@ export function SidePanel({ root, covered }: { root: string | null; covered: boo
           )})}
         </div>
         <NewTabMenu root={root} />
-        <div className="ml-auto flex items-center"><IconButton label="Hide side panel" onClick={() => setPanel(false)}>
+        <div className="ml-auto flex items-center"><IconButton label={maximized ? 'Restore panel (⌘⇧Enter)' : 'Maximize panel (⌘⇧Enter)'} onClick={() => useStore.setState({ panelMaximized: !maximized })}>
+          {maximized ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+        </IconButton>{!maximized && <IconButton label="Hide side panel" onClick={() => { useStore.setState({ panelMaximized: false }); setPanel(false) }}>
           <PanelRight size={15} />
-        </IconButton></div>
+        </IconButton>}</div>
         {/* In the body, since the transform of the sliding pane would make `fixed` count from the pane and not the window. */}
         {createPortal(<div ref={contextAnchor} className="no-drag pointer-events-none fixed h-px w-px" style={{ left: context?.x ?? 0, top: context?.y ?? 0 }} />, document.body)}
-        <Popover open={!!contextTab} onClose={() => setContext(null)} anchor={contextAnchor} placement="bottom-start" offset={0} className="w-60">
+        <Popover open={!!contextTab} onClose={() => setContext(null)} anchor={contextAnchor} placement="bottom-start" offset={0} className="w-[230px] p-1.5">
           {contextTab && <>
-            <MenuItem icon={<Pin size={14} />} label={contextTab.pinned ? 'Unpin tab' : 'Pin tab'} onClick={() => act(() => updateTab(contextTab.id, { pinned: !contextTab.pinned }))} />
-            <MenuSeparator />
-            <MenuItem icon={<Plus size={14} />} label="New tab to the right" onClick={() => act(() => { void createTab('browser', root, undefined, contextTab.id) })} />
-            <MenuItem icon={<RotateCw size={14} />} label="Reload" disabled={contextTab.type === 'terminal'} onClick={() => act(() => { void reloadTab(contextTab.id).catch((error) => useStore.getState().notify(String(error), 'error')) })} />
-            <MenuItem icon={<Copy size={14} />} label="Duplicate" disabled={contextTab.type === 'side'} onClick={() => act(() => { void duplicateTab(contextTab.id) })} />
-            <MenuSeparator />
-            <MenuItem icon={<Pencil size={14} />} label="Rename" onClick={() => act(() => { setPanel(true, contextTab.id); setRenameValue(titleFor(contextTab)); setRenaming(contextTab.id) })} />
-            <MenuSeparator />
-            <MenuItem icon={<ArrowLeft size={14} />} label="Move left" disabled={tabs.findIndex((tab) => tab.id === contextTab.id) === 0} onClick={() => act(() => moveTab(contextTab.id, -1))} />
-            <MenuItem icon={<ArrowRight size={14} />} label="Move right" disabled={tabs.findIndex((tab) => tab.id === contextTab.id) === tabs.length - 1} onClick={() => act(() => moveTab(contextTab.id, 1))} />
-            <MenuSeparator />
-            <MenuItem icon={<X size={14} />} label="Close tab" onClick={() => act(() => closeTab(contextTab.id))} />
-            <MenuItem icon={<X size={14} />} label="Close other tabs" disabled={tabs.length < 2} onClick={() => act(() => { for (const tab of tabs) if (tab.id !== contextTab.id && !tab.pinned) closeTab(tab.id) })} />
-            <MenuItem icon={<X size={14} />} label="Close tabs to the right" disabled={tabs.findIndex((tab) => tab.id === contextTab.id) === tabs.length - 1} onClick={() => act(() => { for (const tab of tabs.slice(tabs.findIndex((tab) => tab.id === contextTab.id) + 1)) if (!tab.pinned) closeTab(tab.id) })} />
+            {(() => {
+              const index = tabs.findIndex((tab) => tab.id === contextTab.id)
+              const file = tabFile(contextTab)
+              const relativePath = file?.relativePath ?? null
+              const canPaste = !!fileClipboard && relativePath !== null && fileClipboard.projectId === file?.projectId
+              return <>
+                <ChatMenuRow label="Close" onClick={() => act(() => closeTab(contextTab.id))} />
+                <ChatMenuRow label="Close Others" disabled={tabs.length < 2} onClick={() => act(() => { for (const tab of tabs) if (tab.id !== contextTab.id) closeTab(tab.id) })} />
+                <ChatMenuRow label="Close to the Right" disabled={index === tabs.length - 1} onClick={() => act(() => { for (const tab of tabs.slice(index + 1)) closeTab(tab.id) })} />
+                <ChatMenuRow label="Close All" onClick={() => act(() => { for (const tab of tabs) closeTab(tab.id) })} />
+                {file ? <>
+                  <ChatMenuDivider />
+                  <ChatMenuRow label="Add to Chat" onClick={() => act(() => useStore.getState().queueMention({ kind: 'file', name: file.path.split('/').pop() ?? file.path, path: file.path }))} />
+                  <ChatMenuDivider />
+                  <ChatMenuRow label={REVEAL_LABEL} onClick={() => act(() => void window.galaxy.files.reveal(file.path))} />
+                  <ChatMenuDivider />
+                  <ChatMenuRow label="Copy Path" onClick={() => act(() => copyText(file.path))} />
+                  <ChatMenuRow label="Copy Relative Path" disabled={relativePath === null} onClick={() => act(() => { if (relativePath) copyText(relativePath) })} />
+                  <ChatMenuDivider />
+                  <ChatMenuRow label="Cut" disabled={relativePath === null} onClick={() => act(() => { if (relativePath && file.projectId) fileClipboard = { projectId: file.projectId, path: file.path, relativePath, cut: true } })} />
+                  <ChatMenuRow label="Copy" disabled={relativePath === null} onClick={() => act(() => { if (relativePath && file.projectId) fileClipboard = { projectId: file.projectId, path: file.path, relativePath, cut: false } })} />
+                  <ChatMenuRow label="Paste" disabled={!canPaste} onClick={() => act(() => void pasteFile(file))} />
+                  <ChatMenuDivider />
+                  <ChatMenuRow label="Rename" disabled={relativePath === null} onClick={() => act(() => { setPanel(true, file.tab.id); setRenameValue(file.path.split('/').pop() ?? ''); setRenaming(file.tab.id) })} />
+                  <ChatMenuRow label="Delete" disabled={relativePath === null} onClick={() => act(() => void deleteFile(file))} />
+                </> : <>
+                  <ChatMenuDivider />
+                  <ChatMenuRow label="New Tab to the Right" onClick={() => act(() => { void createTab('browser', root, undefined, contextTab.id) })} />
+                  <ChatMenuRow label="Reload" disabled={contextTab.type === 'terminal'} onClick={() => act(() => { void reloadTab(contextTab.id).catch((error) => useStore.getState().notify(String(error), 'error')) })} />
+                  <ChatMenuRow label="Duplicate" disabled={contextTab.type === 'side'} onClick={() => act(() => { void duplicateTab(contextTab.id) })} />
+                  <ChatMenuDivider />
+                  <ChatMenuRow label="Rename" onClick={() => act(() => { setPanel(true, contextTab.id); setRenameValue(titleFor(contextTab)); setRenaming(contextTab.id) })} />
+                </>}
+              </>
+            })()}
           </>}
         </Popover>
       </div>
@@ -1366,7 +1546,7 @@ export function SidePanel({ root, covered }: { root: string | null; covered: boo
           if (entry.type === 'files') return <div key={entry.id} className={cn('h-full', activeTab !== entry.id && 'hidden')}><ProjectFilesPane tab={entry} available={!!root} renderFile={(file) => <FilePane file={file} visible={activeTab === entry.id} root={entry.root} />} /></div>
           if (entry.type === 'file') { const file = openFiles.find((file) => file.path === entry.path); return file ? <FilePane key={entry.id} file={file} visible={activeTab === entry.id} root={root} /> : null }
           return <div key={entry.id} className={cn('h-full', activeTab !== entry.id && 'hidden')}>
-            {entry.type === 'desktop' ? <DesktopPane tabId={entry.id} visible={activeTab === entry.id} /> : entry.type === 'side' ? <SideChatPane tab={entry} /> : entry.type === 'artifacts' ? <ArtifactsPane chatId={entry.chatId} /> : entry.type === 'terminal' ? <TerminalPane tab={entry} visible={activeTab === entry.id} /> : entry.type === 'review' ? <ReviewPane tab={entry} visible={activeTab === entry.id} /> : <AgentTimeline chatId={entry.chatId} agentId={entry.agentId} root={entry.root} />}
+            {entry.type === 'desktop' ? <DesktopPane tabId={entry.id} visible={activeTab === entry.id} /> : entry.type === 'side' ? <SideChatPane tab={entry} /> : entry.type === 'artifacts' ? <ArtifactsPane chatId={entry.chatId} /> : entry.type === 'terminal' ? <TerminalPane tab={entry} visible={activeTab === entry.id} /> : entry.type === 'review' ? <ReviewPane tab={entry} visible={activeTab === entry.id} /> : <AgentTimeline chatId={entry.chatId} agentId={entry.agentId} root={entry.root} panel shown={activeTab === entry.id} />}
           </div>
         })}
         {!activeTab && <Placeholder icon={<Plus size={22} />} title="Open a tab" detail="Select a tab above, or use + to open a new tab." />}

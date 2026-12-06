@@ -254,3 +254,25 @@ export async function updateWorktree(worktree: WorktreeInfo): Promise<WorktreeMe
   }
   return { merged: true, hash: (await git(worktree.path, ['rev-parse', '--short', 'HEAD'])).out, conflicts: [] }
 }
+
+/** The repository's local branches, the checked-out one first, for the branch picker. */
+export async function listBranches(path: string): Promise<{ current: string | null; branches: string[] }> {
+  const [roots, head] = await Promise.all([repoRoots(path), git(path, ['rev-parse', '--abbrev-ref', 'HEAD'])])
+  if (roots.length !== 1) return { current: null, branches: [] }
+  const list = await git(roots[0], ['for-each-ref', '--sort=-committerdate', '--format=%(refname:short)', 'refs/heads'])
+  const current = head.ok && head.out !== 'HEAD' ? head.out : null
+  const branches = list.ok ? list.out.split('\n').filter(Boolean) : []
+  return { current, branches: current ? [current, ...branches.filter((name) => name !== current)] : branches }
+}
+
+/** Checks out a branch, or creates one from the current commit and checks it out. Uncommitted changes come along. */
+export async function switchBranch(path: string, branch: string, create: boolean): Promise<string> {
+  const roots = await repoRoots(path)
+  if (roots.length !== 1) throw new Error('This folder is not a single Git repository.')
+  const name = branch.trim()
+  const valid = await git(roots[0], ['check-ref-format', '--branch', name])
+  if (!name || !valid.ok) throw new Error(`"${name}" is not a valid branch name.`)
+  const result = await git(roots[0], create ? ['switch', '-c', name] : ['switch', name])
+  if (!result.ok) throw new Error(result.err || `Could not switch to ${name}.`)
+  return name
+}

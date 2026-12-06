@@ -5,6 +5,7 @@ import type { Effort, ModelBrand, Subscription } from './models'
 export type { Effort, Subscription }
 
 export type PermissionMode = 'ask' | 'auto' | 'accept-edits' | 'full'
+export type StatusBarType = 'planning' | 'working' | 'thinking'
 /** Read-only modes for a single message. Without one the agent works normally. */
 export type AgentMode = 'ask' | 'plan' | 'multitask'
 export type WorkspaceMode = 'local' | 'worktree'
@@ -249,6 +250,8 @@ export interface AutoRouterSettings {
 export interface Settings {
   theme: ThemeMode
   newUi: boolean
+  /** Accent color name; "default" keeps the theme's own. */
+  accentColor?: string
   /** Tools pinned on the New UI new-tab page, in order. */
   newTabPinned?: string[]
   terminalOutput: TerminalOutputMode
@@ -257,6 +260,8 @@ export interface Settings {
   foldWork: boolean
   /** Open tool groups while they run. Off keeps them as one summary line until clicked. */
   expandToolCalls: boolean
+  /** The word on the status bar while the agent works. */
+  statusBarType?: StatusBarType
   defaultPermissionMode: PermissionMode
   /** One-time migration to the Auto permission default. */
   permissionDefaultsVersion?: number
@@ -268,6 +273,18 @@ export interface Settings {
   imageModelKey: string | null
   /** Ghost-text suggestions in the file editor, accepted with Tab. */
   tabCompletion: boolean
+  /** Cmd+Right accepts the next word of a tab suggestion. */
+  tabPartialAccepts?: boolean
+  /** Tab suggests while the cursor is in a comment. */
+  tabInComments?: boolean
+  /** Tab may suggest edits that only change whitespace. */
+  tabWhitespaceOnly?: boolean
+  /** Comma-separated globs where Tab does not suggest. */
+  tabIgnoredFiles?: string
+  /** Accepted Tab suggestions add missing TypeScript imports. */
+  tabImports?: boolean
+  /** Same for Python (beta). */
+  tabPythonImports?: boolean
   /** ID from CompletionModel in models.ts. */
   completionModelId: string | null
   /** ID from InlineModel in models.ts, the last one picked in the Ctrl+I box. */
@@ -305,6 +322,8 @@ export interface Settings {
   browserSearchEngine: BrowserSearchEngine
   /** Refuse window.open pop-ups. Links that open in a new tab still work. */
   browserBlockPopups: boolean
+  /** localhost links open in the built-in browser. */
+  browserOpenLocalLinks?: boolean
   /** Off makes the Browser and ListTabs tools fail for every agent. */
   browserAgentControl: boolean
   /** Off makes those tools refuse Google Chrome and hides @Chrome; the built-in browser still works. */
@@ -376,6 +395,19 @@ export interface ChatUsage {
   cost: number
   /** Prompt size of the latest request, a rough context gauge. */
   contextTokens: number
+  /** Estimated tokens by source in the latest main-agent request; the rest of contextTokens is the conversation. */
+  contextBreakdown?: ContextBreakdown
+}
+
+export interface ContextBreakdown {
+  system: number
+  tools: number
+  rules: number
+  skills: number
+  mcp: number
+  subagents: number
+  /** Galaxy-1 training block. */
+  training?: number
 }
 
 export interface Chat {
@@ -471,6 +503,8 @@ export interface QueuedMessage {
   mentions?: PromptMentions
   mode?: AgentMode
   plan?: string
+  /** Set when the user pressed Start Multitasking: the agent is told, without the chat showing it. */
+  multitaskStart?: boolean
 }
 
 export interface PromptMentions {
@@ -636,6 +670,8 @@ export interface ToolMeta {
   command?: string
   cwd?: string
   background?: boolean
+  /** The background command's shell, such as shell-3. */
+  shellId?: string
   /** Where a background command writes its output. */
   log?: string
   skill?: string
@@ -652,6 +688,8 @@ export interface ToolMeta {
   images?: string[]
   server?: string
   agentType?: string
+  /** The user stopped this subagent. */
+  stopped?: boolean
   matches?: number
   lines?: number
   autoApproved?: boolean
@@ -822,6 +860,8 @@ export interface SendInput {
   mentions?: PromptMentions
   mode?: AgentMode
   plan?: string
+  /** Set when the user pressed Start Multitasking: the agent is told, without the chat showing it. */
+  multitaskStart?: boolean
 }
 
 export interface CreateProjectInput {
@@ -960,4 +1000,14 @@ export const EFFORT_LABELS: Record<Effort, string> = {
   high: 'High',
   xhigh: 'Extra high',
   max: 'Max'
+}
+
+/** What can be changed for one running subagent alone, without touching the chat's own choices. */
+export interface AgentRunPatch {
+  modelKey?: string
+  effort?: Effort | null
+  fast?: boolean
+  ultrafast?: boolean
+  ultra?: boolean
+  permissionMode?: PermissionMode
 }

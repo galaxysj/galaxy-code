@@ -34,7 +34,7 @@ function mcpFlags(bridgeUrl: string): string[] {
     `mcp_servers.${BRIDGE_SERVER_NAME}.url=${tomlString(bridgeUrl)}`,
     '-c',
     `mcp_servers.${BRIDGE_SERVER_NAME}.tool_timeout_sec=3600`,
-    // The task list is Galaxy Code's task.md, written with galaxy.Edit, not Codex's own plan.
+    // The to-do list is Galaxy Code's galaxy.TodoWrite, not Codex's own plan.
     '-c',
     'include_plan_tool=false'
   ]

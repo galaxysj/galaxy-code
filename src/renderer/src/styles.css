@@ -49,10 +49,10 @@
   --comment: #5b9cf0;
   --purple: #a78bfa;
   --slider: #4a86f7;
-  --diff-add: rgba(76, 195, 138, 0.13);
-  --diff-add-gutter: rgba(76, 195, 138, 0.3);
-  --diff-del: rgba(242, 118, 107, 0.13);
-  --diff-del-gutter: rgba(242, 118, 107, 0.3);
+  --diff-add: rgba(76, 195, 120, 0.2);
+  --diff-add-gutter: rgba(76, 195, 120, 0.6);
+  --diff-del: rgba(235, 90, 90, 0.24);
+  --diff-del-gutter: rgba(235, 100, 105, 0.65);
   --shadow-popover: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);
   --shadow-input: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 8px 24px rgba(0, 0, 0, 0.22);
   --input-ring: rgba(255, 255, 255, 0.09);
@@ -89,10 +89,11 @@
   --comment: #4a8fe3;
   --purple: #7c4ddb;
   --slider: #3b7cf5;
-  --diff-add: rgba(31, 138, 82, 0.1);
-  --diff-add-gutter: rgba(31, 138, 82, 0.28);
-  --diff-del: rgba(201, 56, 44, 0.09);
-  --diff-del-gutter: rgba(201, 56, 44, 0.26);
+  /* Grok Build's diff colors: #eaf6ec / #92c3a3 added, #fad6d6 / #dc8186 removed, over white. */
+  --diff-add: rgba(40, 170, 70, 0.1);
+  --diff-add-gutter: rgba(60, 150, 95, 0.55);
+  --diff-del: rgba(235, 70, 70, 0.22);
+  --diff-del-gutter: rgba(200, 40, 50, 0.6);
   --shadow-popover: 0 0 0 1px rgba(23, 22, 18, 0.1), 0 12px 32px rgba(23, 22, 18, 0.14), 0 2px 6px rgba(23, 22, 18, 0.06);
   --shadow-input: 0 0 0 1px rgba(23, 22, 18, 0.11), 0 6px 20px rgba(23, 22, 18, 0.07);
   --input-ring: rgba(23, 22, 18, 0.11);
@@ -351,16 +352,17 @@
   opacity: 1;
 }
 
-.explore-group {
-  --fg: #d4d4d4;
-  --fg-muted: #b3b3b3;
-  --fg-subtle: #999999;
+/* Normal-density command and edit cards: a white card whose output preview fades into it. */
+:root { --tool-card: #232323; }
+:root[data-theme='light'] { --tool-card: #ffffff; }
+.tool-card {
+  --bg: var(--tool-card);
+  background: var(--tool-card);
 }
 
-:root[data-theme='light'] .explore-group {
-  --fg: #3d3d3d;
-  --fg-muted: #616161;
-  --fg-subtle: #808080;
+/* Activity rows are plain text: the verb in the muted color, what it acted on fainter. */
+.explore-group {
+  padding-block: 4px;
 }
 
 /* Tool output sits on the chat surface's color, so it follows the theme. */
@@ -381,6 +383,11 @@
   pointer-events: none;
   -webkit-backdrop-filter: blur(3px);
   backdrop-filter: blur(3px);
+}
+/* No blur when the content fits: only a viewport that really scrolls gets the edges. */
+.explore-viewport:not([data-overflow])::before,
+.explore-viewport:not([data-overflow])::after {
+  display: none;
 }
 .explore-viewport::before {
   top: 0;
@@ -833,17 +840,40 @@
 .galaxy-suggest-old {
   background: var(--diff-del);
 }
-.galaxy-suggest-old-gutter {
-  border-left: 3px solid var(--red);
+/* Next edit suggestions, as Copilot draws them: removed text struck in red, new text in green, in place or in a box beside. */
+.galaxy-suggest-del {
+  background: color-mix(in srgb, var(--red) 22%, transparent);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--red) 70%, transparent);
+}
+.galaxy-suggest-ins {
+  background: color-mix(in srgb, var(--green) 22%, transparent);
+  color: var(--fg);
+}
+.galaxy-suggest-tab {
+  margin-left: 10px;
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 10.5px;
+  color: var(--fg-muted, #888);
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
 }
 .galaxy-suggest-new {
   background: var(--diff-add);
-  border-left: 3px solid var(--green);
   white-space: pre;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 19px;
-  padding-left: 4px;
+}
+.galaxy-suggest-side {
+  margin-left: 28px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--green) 45%, transparent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--green) 10%, var(--bg));
+  white-space: pre;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.08);
+}
+.galaxy-suggest-side > .galaxy-suggest-hint {
+  display: inline-block;
+  margin: 2px 0 4px;
 }
 .galaxy-suggest-hint {
   margin-left: 12px;
@@ -911,6 +941,11 @@
 .app-shell[data-new-ui] .settings-surface {
   margin: 0;
   border-radius: 0;
+  box-shadow: none;
+}
+
+/* Settings has no line between its section list and the page. */
+.app-shell[data-new-ui] .settings-nav.sidebar-surface {
   box-shadow: none;
 }
 
@@ -994,5 +1029,105 @@
 }
 
 /* Turns a restore took out, shown below the message box until something new is sent: user messages go grey and cannot be restored again. */
-.undone-turns .bubble-ring { opacity: 0.5; }
+.undone-turns .bubble-ring, .undone-turns .user-bubble { opacity: 0.5; }
+
+/* A sent message: a filled grey pill with no border or shadow. */
+:root { --user-bubble: #2c2c2b; }
+:root[data-theme='light'] { --user-bubble: #ececec; }
+.user-bubble { background: var(--user-bubble); }
 .undone-turns [aria-label="Restore checkpoint"] { display: none; }
+
+/* Settings rows sit in flat tinted cards, no border. */
+.settings-card {
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+}
+
+/* A chosen accent color replaces the theme's accent and link blue. */
+:root[data-accent] {
+  --accent: var(--accent-dark);
+  --blue: var(--accent-dark);
+}
+:root[data-accent][data-theme='light'] {
+  --accent: var(--accent-light);
+  --blue: var(--accent-light);
+}
+
+/* Tab's jump to the next edit in another file. */
+.galaxy-jump-file {
+  margin-left: 8px;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  color: var(--fg-muted, #888);
+  font-size: 11px;
+}
+
+/* Next edit suggestions, after VS Code's inline edit views (inlineEdits/view.css and theme.ts). */
+.galaxy-nes-layer {
+  position: absolute;
+  inset: 0 auto auto 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.galaxy-nes-ghost {
+  color: color-mix(in srgb, var(--fg) 45%, transparent);
+}
+.galaxy-nes-ghost-lines {
+  color: color-mix(in srgb, var(--fg) 45%, transparent);
+  white-space: pre;
+}
+.galaxy-nes-line-old {
+  background: color-mix(in srgb, var(--red) 10%, transparent);
+}
+.galaxy-nes-char-old {
+  background: color-mix(in srgb, var(--red) 28%, transparent);
+}
+.galaxy-nes-deleted {
+  text-decoration: line-through;
+}
+.galaxy-nes-word-old {
+  background: color-mix(in srgb, var(--red) 18%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--red) 70%, transparent);
+  border-radius: 3px;
+}
+.galaxy-nes-word-new,
+.galaxy-nes-lines-new,
+.galaxy-nes-side {
+  position: absolute;
+  box-sizing: border-box;
+  padding: 0 3px;
+  white-space: pre;
+  color: var(--fg);
+  background: color-mix(in srgb, var(--green) 12%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--green) 75%, transparent);
+  border-radius: 3px;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.08);
+}
+.galaxy-nes-side {
+  padding-right: 12px;
+}
+.galaxy-nes-char-new {
+  background: color-mix(in srgb, var(--green) 30%, transparent);
+}
+.galaxy-nes-frame {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, var(--red) 55%, transparent);
+  border-right: none;
+  border-radius: 3px 0 0 3px;
+}
+.galaxy-nes-frame.galaxy-nes-frame-closed {
+  border-right: 1px solid color-mix(in srgb, var(--red) 55%, transparent);
+  border-radius: 3px;
+}
+
+/* Plan: Build is an orange split button, as in the plan card and the plan tab. */
+.plan-build {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.06);
+}
+/* A chosen accent is a strong color, so its text is white. */
+:root[data-accent] .plan-build {
+  color: #fff;
+}

@@ -57,6 +57,7 @@ function defaultSettings(): Settings {
     toolDensity: 'default',
     foldWork: true,
     expandToolCalls: true,
+    statusBarType: 'planning',
     defaultPermissionMode: 'auto',
     permissionDefaultsVersion: 1,
     defaultModelKey: null,
@@ -127,6 +128,8 @@ class Store {
     const { customAcpAgents, ...rest } = saved
     this.settings = { ...base, ...rest, accounts: { ...base.accounts, ...(saved.accounts ?? {}) } }
     if (!saved.acpAgents) this.settings.acpAgents = [...base.acpAgents, ...(customAcpAgents ?? [])]
+    // The new UI is the only layout now.
+    this.settings.newUi = true
     this.applyAcpAgents()
     if (!saved.permissionDefaultsVersion) {
       this.settings.defaultPermissionMode = 'auto'

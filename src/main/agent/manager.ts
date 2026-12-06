@@ -22,7 +22,9 @@ import {
   type WorktreeInfo,
   type WorktreeMergeResult,
   type WorktreeMergeStrategy,
-  type WorktreeStatus
+  type WorktreeStatus,
+  type Effort,
+  type AgentRunPatch
 } from '@shared/types'
 import { disposeAcp, runAcp } from '../engines/acp'
 import { runClaude } from '../engines/claude'
@@ -39,13 +41,21 @@ import { stopRevertedBackgroundProcesses } from '../tools/shell'
 import { generateTitle, MissingKeyError } from '../services/openrouter'
 import { store } from '../store'
 import { errorMessage, isAbortError, mimeOf, newId, oneLine, truncateMiddle } from '../util'
-import { PLAN_ARTIFACT } from '@shared/artifacts'
-import { stat } from 'node:fs/promises'
+import { PLAN_ARTIFACT, parseFrontMatter } from '@shared/artifacts'
+import { readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { Session, type Turn } from './session'
 import type { PendingEvent } from '../tools/events'
 import { AgentTeam } from './team'
+import { runningNowBlock } from './prompt'
+
+/** Told to the agent, never shown in the chat, when the user presses Start Multitasking while it works. */
+const MULTITASK_STARTED = `<multitask_started>
+The user just pressed Start Multitasking. Multitask mode is now on and you are the coordinator: you only have the subagent tools and Ask.
+- Hand the work you were doing over to a subagent now. Say in its prompt what is already done and what remains, with the files and results so far, so it carries on from where you stopped.
+- Give the user's other pending requests to subagents too, one subagent per independent task, all started in this turn.
+</multitask_started>`
 
 /** The id the native engine sends: Codex models go to the ChatGPT backend. */
 function engineModelId(model: { id: string; subscription: string }): string {
@@ -269,6 +279,37 @@ class ChatManager {
     }
   }
 
+  /** The user's message to a running subagent: it reads it before its next step, and the timeline of that subagent shows it. */
+  /** The Stop button on a subagent: it ends, and the others keep going. */
+  stopAgent(chatId: string, agentId: string): boolean {
+    return this.sessions.get(chatId)?.stopAgent(agentId) ?? false
+  }
+
+  /** A model, effort or speed picked on one subagent's message box: it applies to that subagent only, from its next step. */
+  setAgentRun(chatId: string, agentId: string, patch: AgentRunPatch): boolean {
+    const session = this.sessions.get(chatId)
+    if (!session) return false
+    const next: Partial<Pick<Turn, 'model' | 'effort' | 'fast' | 'ultrafast' | 'ultra' | 'permissionMode'>> = {}
+    if (patch.modelKey) {
+      const model = findModel(this.models(), patch.modelKey)
+      if (!model?.enabled) return false
+      next.model = model
+      next.effort = normalizeEffort(model, patch.effort ?? null)
+    } else if (patch.effort !== undefined) next.effort = patch.effort
+    if (patch.fast !== undefined) next.fast = patch.fast
+    if (patch.ultrafast !== undefined) next.ultrafast = patch.ultrafast
+    if (patch.ultra !== undefined) next.ultra = patch.ultra
+    if (patch.permissionMode) next.permissionMode = patch.permissionMode
+    return session.configureAgent(agentId, next)
+  }
+
+  tellAgent(chatId: string, agentId: string, text: string): boolean {
+    const session = this.sessions.get(chatId)
+    const message = text.trim()
+    if (!session || !message) return false
+    return session.tellAgent(agentId, message)
+  }
+
   approve(chatId: string, approvalId: string, decision: 'allow' | 'allow-session' | 'deny', note?: string): void {
     this.sessions.get(chatId)?.resolveApproval(approvalId, decision, note)
   }
@@ -335,7 +376,7 @@ class ChatManager {
       session.patchChat({ reverted: null })
     }
     if (session.running) {
-      const queued: QueuedMessage = { id: newId('q_'), text, attachments: input.attachments, mentions: input.mentions, steer: input.steer === true, ...(input.mode ? { mode: input.mode } : {}), ...(input.plan ? { plan: input.plan } : {}) }
+      const queued: QueuedMessage = { id: newId('q_'), text, attachments: input.attachments, mentions: input.mentions, steer: input.steer === true, ...(input.mode ? { mode: input.mode } : {}), ...(input.plan ? { plan: input.plan } : {}), ...(input.multitaskStart ? { multitaskStart: true } : {}) }
       session.patchChat({ queued: input.steer ? [queued, ...session.chat.queued] : [...session.chat.queued, queued] })
       if (input.steer) {
         session.controller?.abort()
@@ -343,7 +384,7 @@ class ChatManager {
       }
       return
     }
-    void this.runTurn(session, text, input.attachments, input.mentions, { mode: input.mode, plan: input.plan })
+    void this.runTurn(session, text, input.attachments, input.mentions, { mode: input.mode, plan: input.plan, multitaskStart: input.multitaskStart })
   }
 
   /** Snapshot of the chat's folder, or null when it cannot be taken. */
@@ -609,7 +650,7 @@ class ChatManager {
     session.pendingResumes = []
   }
 
-  private async runTurn(session: Session, text: string, attachments: SendInput['attachments'], mentions: PromptMentions = { skills: [], files: [], chats: [], browser: false, tools: [] }, extra: { mode?: AgentMode; plan?: string; event?: string } = {}): Promise<void> {
+  private async runTurn(session: Session, text: string, attachments: SendInput['attachments'], mentions: PromptMentions = { skills: [], files: [], chats: [], browser: false, tools: [] }, extra: { mode?: AgentMode; plan?: string; event?: string; multitaskStart?: boolean } = {}): Promise<void> {
     const chat = session.chat
     // Galaxy Code's own tools enforce every mode. ACP agents switch to their own Ask or Plan mode, and multitask with Galaxy's Agent tool.
     const subscription = findModel(this.models(), chat.modelKey)?.subscription
@@ -647,10 +688,12 @@ class ChatManager {
       }
 
       // Auto routing and Multitask run without Ultra, even if the chat has it saved.
+      // The native engine reads what runs on every step; the others get it once, with the message.
+      const native = model.subscription === 'Default' || model.subscription === 'Codex'
       const ultra = chat.ultra && !model.auto && !isAcpAutoSelected(chat.acpOptions ?? [], chat.acpConfig ?? {}) && store.settings.ultraMode !== false && mode !== 'multitask'
       delete session.doc.engine.replay
       const turn: Turn = {
-        text: [parent.text, replay, missed.length ? `<events_while_stopped>\nThese events fired while you were stopped:\n\n${missed.map((entry) => entry.text).join('\n\n')}\n</events_while_stopped>` : '', text].filter(Boolean).join('\n\n'),
+        text: [parent.text, replay, extra.multitaskStart ? MULTITASK_STARTED : '', native ? '' : runningNowBlock(session), missed.length ? `<events_while_stopped>\nThese events fired while you were stopped:\n\n${missed.map((entry) => entry.text).join('\n\n')}\n</events_while_stopped>` : '', text].filter(Boolean).join('\n\n'),
         attachments: [...shared, ...attachments],
         mentions,
         model,
@@ -701,12 +744,14 @@ class ChatManager {
         if (after) mark.after = after
         else delete session.doc.engine.checkpoints![userItem.id]
       }
-      // Plan mode has no Present tool, so a plan written or revised this turn always ends as a card.
+      // A plan written or revised this turn ends the turn as a Created Plan or Updated Plan card under its name. It does not open by itself.
       if (mode === 'plan' && !failed && !interrupted) {
         const file = join(homedir(), '.galaxy', session.id, 'artifacts', PLAN_ARTIFACT)
         const info = await stat(file).catch(() => null)
         if (info?.isFile() && info.mtimeMs >= startedAt) {
-          session.add<ToolItem>({ id: newId(), kind: 'tool', tool: 'present', name: 'Present', title: 'Plan', input: { files: [file] }, status: 'done', endedAt: Date.now(), meta: { files: [{ path: file, name: 'Plan', mime: mimeOf(file), size: info.size }] } })
+          const name = parseFrontMatter(await readFile(file, 'utf8').catch(() => '')).meta.name?.trim() || 'Plan'
+          const title = info.birthtimeMs >= startedAt ? 'Created Plan' : 'Updated Plan'
+          session.add<ToolItem>({ id: newId(), kind: 'tool', tool: 'present', name: 'Present', title, input: { files: [file] }, status: 'done', endedAt: Date.now(), meta: { files: [{ path: file, name, mime: mimeOf(file), size: info.size }] } })
         }
       }
       session.add({ kind: 'turn', durationMs: Date.now() - startedAt, interrupted })
@@ -721,7 +766,7 @@ class ChatManager {
       if (next && (next.steer || (!interrupted && !failed))) {
         session.patchChat({ queued: session.chat.queued.slice(1) })
         if (resume) session.pendingResumes.unshift(resume)
-        void this.runTurn(session, next.text, next.attachments, next.mentions, { mode: next.mode, plan: next.plan })
+        void this.runTurn(session, next.text, next.attachments, next.mentions, { mode: next.mode, plan: next.plan, multitaskStart: next.multitaskStart })
       } else if (resume) {
         void this.runTurn(session, resume.text, [], undefined, { event: resume.label, mode: resume.mode })
       }

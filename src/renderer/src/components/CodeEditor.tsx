@@ -36,6 +36,8 @@ interface EditorHooks {
   onAccepted(start: number, text: string, next: string | null): void
   /** The completion came back with nothing, so a predicted edit may fill the gap. */
   onEmpty(): void
+  /** A predicted multi-line edit is showing, so ghost text waits. */
+  editShowing(): boolean
 }
 
 const hooks = new Map<string, EditorHooks>()
@@ -97,6 +99,35 @@ function neighborContext(current: monaco.editor.ITextModel, position: monaco.Pos
 }
 
 let registered = false
+/** A glob such as `*.md` or `generated/**` (any depth) as a test on a full path. */
+function globTest(glob: string): RegExp {
+  const body = glob.trim().replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*\//g, '\u0000').replace(/\*\*/g, '\u0001').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]').replace(/\u0000/g, '(?:.*/)?').replace(/\u0001/g, '.*')
+  return new RegExp(`(^|/)${body}$`)
+}
+
+/** Top-level and member definitions by name: `def`, `class`, `function` and exported consts. */
+function definitions(text: string): Map<string, string> {
+  const found = new Map<string, string>()
+  for (const match of text.matchAll(/^[ \t]*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:def|class|function\*?|const|let)\s+([A-Za-z_$][\w$]*)(.*)$/gm)) {
+    if (!found.has(match[1])) found.set(match[1], match[2].trim())
+  }
+  return found
+}
+
+/** Names whose definition was renamed away or whose signature line changed since `before`. Renamed-away names come first. */
+function changedDefinitions(before: string, after: string): string[] {
+  const old = definitions(before)
+  const now = definitions(after)
+  const gone = [...old.keys()].filter((name) => !now.has(name))
+  const edited = [...old.keys()].filter((name) => now.has(name) && now.get(name) !== old.get(name))
+  return [...gone, ...edited].filter((name) => name.length > 2).slice(0, 4)
+}
+
+/** Settings > AI Features > Ignored Files. */
+function tabIgnored(path: string): boolean {
+  return (useStore.getState().settings.tabIgnoredFiles ?? '').split(',').map((glob) => glob.trim()).filter(Boolean).some((glob) => globTest(glob).test(path))
+}
+
 /** One inline completion provider for every editor; it asks the main process and shows the answer as ghost text. */
 function registerCompletions(): void {
   if (registered) return
@@ -108,14 +139,19 @@ function registerCompletions(): void {
     async provideInlineCompletions(model, position, _context, token) {
       const hook = hooks.get(model.uri.toString())
       if (!hook || !completionsOn || hook.editor.getOption(monaco.editor.EditorOption.readOnly)) return { items: [] }
+      const tabSettings = useStore.getState().settings
+      if (tabIgnored(hook.path)) return { items: [] }
+      if (hook.editShowing()) return { items: [] }
+      // Comment lines: line comments and the body of block comments.
+      if (tabSettings.tabInComments === false && /(^\s*(\/\/|#|\*|\/\*|<!--|--)|\s\/\/)/.test(model.getLineContent(position.lineNumber).slice(0, position.column - 1))) return { items: [] }
       if (!(await sleep(COMPLETION_DELAY, token))) return { items: [] }
       const text = model.getValue()
       const offset = model.getOffsetAt(position)
       hook.onCompleting(true)
       try {
         const result = await window.galaxy.editor.complete({ path: hook.path, prefix: text.slice(0, offset), suffix: text.slice(offset), related: neighborContext(model, position), edits: recentEditsText() })
-        if (token.isCancellationRequested || model.getValue() !== text) return { items: [] }
-        if (!result.text.trim()) {
+        if (token.isCancellationRequested || model.getValue() !== text || hook.editShowing()) return { items: [] }
+        if (!result.text || (!tabSettings.tabWhitespaceOnly && !result.text.trim())) {
           hook.onEmpty()
           return { items: [] }
         }
@@ -144,7 +180,7 @@ function registerCompletions(): void {
  * The file editor, built on Monaco. Ghost-text completions accept with Tab, and a second Tab
  * jumps to where the model expects the next edit. Ctrl+I opens an inline edit, Ctrl+S saves.
  */
-export function CodeEditor({ path, initial, line, onDirtyChange, onTextChange, onSaved, onCompletingChange, onSelect }: { path: string; initial: string; line?: number; onSelect?(selection: { x: number; y: number; quote: string; detail: string } | null): void; onDirtyChange?(dirty: boolean): void; onTextChange?(text: string): void; onSaved?(text: string): void; onCompletingChange?(completing: boolean): void }): ReactNode {
+export function CodeEditor({ path, initial, line, onDirtyChange, onTextChange, onSaved, onCompletingChange, onSelect }: { path: string; initial: string; line?: number; onSelect?(selection: { x: number; y: number; quote: string; detail: string; edit(): void } | null): void; onDirtyChange?(dirty: boolean): void; onTextChange?(text: string): void; onSaved?(text: string): void; onCompletingChange?(completing: boolean): void }): ReactNode {
   const host = useRef<HTMLDivElement>(null)
   const editorRef = useRef<Editor | null>(null)
   const selectRef = useRef(onSelect)
@@ -216,7 +252,7 @@ export function CodeEditor({ path, initial, line, onDirtyChange, onTextChange, o
       if (!place || !box) { report(null); return }
       const start = selection.startLineNumber
       const end = selection.endColumn === 1 && selection.endLineNumber > start ? selection.endLineNumber - 1 : selection.endLineNumber
-      report({ x: box.left + place.left, y: box.top + place.top + place.height, quote: model.getValueInRange(selection), detail: end > start ? `lines ${start}-${end}` : `line ${start}` })
+      report({ x: box.left + place.left, y: box.top + place.top + place.height, quote: model.getValueInRange(selection), detail: end > start ? `lines ${start}-${end}` : `line ${start}`, edit: () => { editor.focus(); openInlineEdit.current?.() } })
     })
 
     // A predicted next edit spot, offered after a completion is accepted.
@@ -224,47 +260,122 @@ export function CodeEditor({ path, initial, line, onDirtyChange, onTextChange, o
     inline.current.proposalKey = editor.createContextKey<boolean>('galaxyProposal', false)
     const jumpMark = editor.createDecorationsCollection()
     let jump: number | null = null
+    /** The next edit is in another file: Tab opens it there. */
+    let fileJump: { path: string; line: number } | null = null
     const clearJump = (): void => {
       jump = null
+      fileJump = null
       jumpKey.set(false)
       jumpMark.clear()
     }
     // A predicted change to several lines, drawn in the file and applied with Tab.
     const suggestions = new EditSuggestionView(editor, model, path)
-    const editSuggestionsOn = (): boolean => useStore.getState().settings.tabCompletion !== false && !editor.getOption(monaco.editor.EditorOption.readOnly)
+    const editSuggestionsOn = (): boolean => useStore.getState().settings.tabCompletion !== false && !tabIgnored(path) && !editor.getOption(monaco.editor.EditorOption.readOnly)
     const askForEdit = (force = false): void =>
       suggestions.schedule(editSuggestionsOn, () => { const position = editor.getPosition(); return position ? neighborContext(model, position) : '' }, 0, force)
+    /** The file as last opened or saved; definitions changed since then point Tab at other files. */
+    let baseline = model.getValue()
     const tracker = trackEdits(model, () => askForEdit())
+    // Settings > AI Features > Imports: after a suggestion lands, import the names it uses from where the project exports them.
+    const addImports = async (inserted: string): Promise<void> => {
+      const settings = useStore.getState().settings
+      const python = /\.py$/.test(path)
+      if (python ? settings.tabPythonImports !== true : settings.tabImports === false) return
+      const lines = await window.galaxy.editor.autoImports({ path, content: model.getValue(), inserted, python }).catch(() => [] as string[])
+      const value = model.getValue()
+      const missing = lines.filter((line) => !value.includes(line))
+      if (!missing.length || model.isDisposed()) return
+      // After the last import at the top, or at the very top.
+      let last = 0
+      for (let line = 1; line <= Math.min(model.getLineCount(), 200); line++) {
+        if (/^(import |from \S+ import |const \w+ = require\()/.test(model.getLineContent(line))) last = line
+      }
+      const at = last ? new monaco.Range(last + 1, 1, last + 1, 1) : new monaco.Range(1, 1, 1, 1)
+      model.pushEditOperations([], [{ range: at, text: `${missing.join('\n')}\n${last ? '' : '\n'}` }], () => null)
+    }
     hooks.set(uri.toString(), {
       editor,
       path,
       onEmpty: () => askForEdit(true),
+      editShowing: () => suggestions.active,
       onCompleting: (completing) => latest.current.onCompletingChange?.(completing),
       onAccepted(start, text, next) {
         clearJump()
+        void addImports(text)
+        // Left alone after accepting: ask for the next suggestion where the cursor now is.
+        // Typing or moving the cursor cancels it; added imports do not.
+        let touched = false
+        const typing = editor.onDidType(() => { touched = true })
+        const moving = editor.onDidChangeCursorPosition((event) => { if (event.source === 'mouse' || event.source === 'keyboard') touched = true })
+        setTimeout(() => {
+          typing.dispose()
+          moving.dispose()
+          // A jump to another file keeps Tab; a jump in this file gives way to a fresh suggestion.
+          if (touched || model.isDisposed() || fileJump) return
+          if (!editor.hasTextFocus() || !completionsOn) return
+          editor.trigger('galaxy', 'editor.action.inlineSuggest.trigger', {})
+        }, 900)
         const value = model.getValue()
         const after = start + text.length
         const found = next ? value.indexOf(next, after) : -1
-        if (found !== -1) jump = found + next!.length
-        else {
+        const showJump = (): void => {
+          if (jump === null) return
+          const at = model.getPositionAt(jump)
+          jumpKey.set(true)
+          jumpMark.set([{ range: new monaco.Range(at.lineNumber, at.column, at.lineNumber, at.column), options: { afterContentClassName: 'galaxy-jump-mark', stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges } }])
+        }
+        const nextLineJump = (): number | null => {
           // The model named no spot, or one the file does not have: go to the end of the next line with code on it.
           const lineEnd = value.indexOf('\n', after)
-          if (lineEnd === -1) return
+          if (lineEnd === -1) return null
           const target = /\S/.exec(value.slice(lineEnd + 1))
-          if (!target) return
+          if (!target) return null
           const nextStart = lineEnd + 1 + target.index
           const nextEnd = value.indexOf('\n', nextStart)
-          jump = nextEnd === -1 ? value.length : nextEnd
+          return nextEnd === -1 ? value.length : nextEnd
         }
-        const at = model.getPositionAt(jump)
-        jumpKey.set(true)
-        jumpMark.set([{ range: new monaco.Range(at.lineNumber, at.column, at.lineNumber, at.column), options: { afterContentClassName: 'galaxy-jump-mark', stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges } }])
+        const missing = !!next && found === -1
+        // In-file jump first; a hit in another file replaces it below.
+        if (!missing) {
+          jump = found !== -1 ? found + next!.length : nextLineJump()
+          showJump()
+        }
+        // A function or class whose name or signature changed is used elsewhere: those uses are the next edit.
+        const changed = changedDefinitions(baseline, value)
+        if (!changed.length && !missing) return
+        void (async () => {
+          let hit: { path: string; line: number } | null = null
+          for (const name of changed) {
+            hit = await window.galaxy.editor.findInProject(path, name, true).catch(() => null)
+            if (hit) break
+          }
+          if (!hit && missing) hit = await window.galaxy.editor.findInProject(path, next!).catch(() => null)
+          if (model.isDisposed() || fileJump) return
+          if (!hit) {
+            if (missing && jump === null) { jump = nextLineJump(); showJump() }
+            return
+          }
+          clearJump()
+          fileJump = hit
+          jumpKey.set(true)
+          const cursor = editor.getPosition()
+          if (!cursor) return
+          jumpMark.set([{ range: new monaco.Range(cursor.lineNumber, model.getLineMaxColumn(cursor.lineNumber), cursor.lineNumber, model.getLineMaxColumn(cursor.lineNumber)), options: { after: { content: `⇥ Jump to ${hit.path.split('/').pop()}`, inlineClassName: 'galaxy-jump-file' } } }])
+        })()
       }
     })
     // The next change often follows from the one just accepted, so ask for it at once.
+    // Partial Accepts: Cmd+Right takes the next word of the ghost text.
+    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.RightArrow, () => { if (useStore.getState().settings.tabPartialAccepts === true) void editor.getAction('editor.action.inlineSuggest.acceptNextWord')?.run(); else editor.trigger('keyboard', 'cursorEnd', null) }, 'inlineSuggestionVisible')
     editor.addCommand(monaco.KeyCode.Tab, () => { if (suggestions.accept()) suggestions.schedule(editSuggestionsOn, () => '', 150, true) }, 'galaxyEditSuggestion && !inlineSuggestionVisible && !suggestWidgetVisible')
     editor.addCommand(monaco.KeyCode.Escape, () => suggestions.clear(), 'galaxyEditSuggestion && !inlineSuggestionVisible && !suggestWidgetVisible')
     editor.addCommand(monaco.KeyCode.Tab, () => {
+      if (fileJump) {
+        const target = fileJump
+        clearJump()
+        useStore.getState().openFile(target.path, target.line)
+        return
+      }
       if (jump === null) return
       const at = model.getPositionAt(Math.min(jump, model.getValueLength()))
       clearJump()

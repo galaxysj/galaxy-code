@@ -131,7 +131,7 @@ export function Button({ variant = 'secondary', size = 'md', className, children
         variant === 'primary' && 'bg-accent text-on-accent hover:opacity-90',
         variant === 'secondary' && 'border border-line-strong bg-elev text-fg hover:bg-hover',
         variant === 'ghost' && 'text-muted hover:bg-hover hover:text-fg',
-        variant === 'danger' && 'border border-danger/40 text-danger hover:bg-danger/10',
+        variant === 'danger' && 'border border-danger/40 bg-white text-danger hover:bg-[color-mix(in_srgb,var(--red)_8%,white)]',
         className
       )}
       {...rest}
@@ -282,7 +282,7 @@ export function Popover({ open, onClose, anchor, placement = 'bottom-start', off
       data-state={open ? 'open' : 'closed'}
       data-side={style?.origin.startsWith('bottom') ? 'top' : 'bottom'}
       inert={!open}
-      className={cn('popover-panel no-drag fixed z-[70] rounded-xl bg-elev shadow-pop', !style && 'invisible', className)}
+      className={cn('popover-panel no-drag fixed z-[70] rounded-2xl border border-line bg-elev shadow-sm', !style && 'invisible', className)}
       style={{ left: style?.left ?? 0, top: style?.top ?? 0, transformOrigin: style?.origin }}
     >
       {children}

@@ -1,13 +1,13 @@
 import { ClampedText, ScrolledContext } from '../ClampedText'
 import { UserControl } from './UserControl'
-import { AlignLeft, AppWindow, ArrowDown, ChevronRight, CircleAlert, File as FileIcon, FileText, GitCommitHorizontal, Globe, Info, MessageCircle, MessageSquareText, Monitor, Package, Plug, Redo2, SquareTerminal, Undo2 } from 'lucide-react'
+import { AlignLeft, AppWindow, ArrowDown, ChevronRight, CircleAlert, File as FileIcon, FileText, GitCommitHorizontal, Globe, MessageCircle, MessageSquareText, Monitor, Package, Plug, Redo2, SquareTerminal, Undo2 } from 'lucide-react'
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { AssistantItem, Chat, FileDiff, Item, MentionChip, NoticeItem, ReasoningItem, ToolItem, TurnItem, UserItem } from '@shared/types'
 import { basename, cn, formatBytes, formatDuration, plural, relativeTime, relativeTo } from '../../lib/utils'
 import { COMMENTS_MARKER } from '../../lib/comments'
 import { GIT_COMMAND_ICON, gitCommandFor } from '../../lib/gitCommands'
 import { isTerminalRead, isToolOutputRead, readPath, toolActivityTitle } from '../../lib/toolActivity'
-import { useStore } from '../../store'
+import { AgentScope, useStore } from '../../store'
 import { DiffStat } from '../DiffView'
 import { Composer } from '../Composer'
 import { Markdown } from '../Markdown'
@@ -15,7 +15,7 @@ import { FileIcon as FileTypeIcon } from '../ProjectFiles'
 import { cleanError } from '../Settings'
 import { Button, CopyButton, IconButton, Modal, SkillIcon, Spinner } from '../ui'
 import { AppContextCard } from '../AppContextCard'
-import { ExploreGroup, RollingText, SweepText, computerApp, isBrowsing, isCompactable, isExplore, isHiddenAgentMessage, PresentTool, ToolBlock, type TimelineContext } from './Tools'
+import { ExploreGroup, RollingText, StopAgentButton, computerApp, isBrowsing, isCompactable, isExplore, isHiddenAgentMessage, PresentTool, ToolBlock, type TimelineContext } from './Tools'
 
 const CHIP_ICON = { skill: Package, file: FileText, chat: MessageCircle, browser: Globe, computer: Monitor, app: AppWindow, mcp: Plug, terminal: SquareTerminal, git: GitCommitHorizontal }
 
@@ -136,15 +136,15 @@ const UserMessage = memo(function UserMessage({ item, chatId }: { item: UserItem
           </div>
         </div>
       ) : shownText && (
-        <div className="relative max-w-[85%] rounded-[20px] bg-white px-3 py-[9px] bubble-ring">
-          <div className="selectable min-w-0 whitespace-pre-wrap break-words text-[14px] leading-[1.5] text-fg">
-            <ClampedText contentKey={shownText} lineHeight={21} lines={4} scrolledLines={1}>
+        <div className="user-bubble relative max-w-[85%] rounded-[20px] px-3.5 py-2">
+          <div className="selectable min-w-0 whitespace-pre-wrap break-words text-[15px] leading-[1.5] text-fg">
+            <ClampedText contentKey={shownText} lineHeight={22.5} lines={4} scrolledLines={1}>
               <MessageText text={shownText} mentions={item.mentions} />
             </ClampedText>
           </div>
           {/* Hovering the message fades its end and offers to go back to before it. */}
           {item.revertible && idle && (
-            <span className="pointer-events-none absolute inset-y-0 right-0 flex w-20 items-start justify-end rounded-r-[20px] bg-[linear-gradient(to_left,var(--bg-elev)_55%,transparent)] pr-1.5 pt-[7px] opacity-0 transition-opacity group-hover/user:opacity-100">
+            <span className="pointer-events-none absolute inset-y-0 right-0 flex w-20 items-start justify-end rounded-r-[20px] bg-[linear-gradient(to_left,var(--user-bubble)_55%,transparent)] pr-1.5 pt-[7px] opacity-0 transition-opacity group-hover/user:opacity-100">
               <button type="button" disabled={busy} onClick={() => revert()} title="Restore the chat and files to before this message" aria-label="Restore checkpoint" className="pointer-events-auto flex h-6 w-6 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-50">
                 <Undo2 size={14} />
               </button>
@@ -209,8 +209,8 @@ function RevertedEditor({ chat }: { chat: Chat }): ReactNode {
 const AssistantMessage = memo(function AssistantMessage({ item, root, tight }: { item: AssistantItem; root: string | null; tight?: boolean }): ReactNode {
   if (!item.text.trim()) return null
   return (
-    <div className={tight ? 'pt-1.5' : 'py-1.5'}>
-      <Markdown text={item.text} root={root} className="text-[16.2px]!" />
+    <div className={tight ? 'pt-2' : 'py-2'}>
+      <Markdown text={item.text} root={root} className="text-[15px]!" />
     </div>
   )
 })
@@ -225,8 +225,7 @@ function Notice({ item }: { item: NoticeItem }): ReactNode {
     )
   }
   return (
-    <div className="flex h-7 items-center gap-2 text-[12px] text-subtle">
-      <span className="flex w-4 shrink-0 justify-center"><Info size={13} /></span>
+    <div className="flex h-7 items-center gap-2 text-[13.5px] text-subtle">
       <span className="selectable truncate">{item.text}</span>
     </div>
   )
@@ -251,8 +250,12 @@ function mergeDiffs(items: ToolItem[]): FileDiff[] {
   return [...merged.values()]
 }
 
+/** How many changed files the turn's card lists before "Show more". */
+const CHANGES_SHOWN = 5
+
 function TurnFooter({ item, folded, changes, answer, root }: { item: TurnItem; folded: boolean; changes: FileDiff[]; answer: string; root: string | null }): ReactNode {
   const openFile = useStore((s) => s.openFile)
+  const [showAll, setShowAll] = useState(false)
   return (
     <div className="group/turn pb-2 pt-1">
       {changes.length > 0 && (
@@ -262,20 +265,26 @@ function TurnFooter({ item, folded, changes, answer, root }: { item: TurnItem; f
             <button type="button" onClick={() => useStore.getState().createPanelTab('review', root)} className="text-muted transition-colors hover:text-fg">Review</button>
           </div>
           <div className="mt-1 space-y-0.5">
-            {changes.map((diff) => (
+            {(showAll ? changes : changes.slice(0, CHANGES_SHOWN)).map((diff) => (
               <button key={diff.path} type="button" onClick={() => openFile(diff.path)} className="-mx-1 flex h-7 w-[calc(100%+0.5rem)] min-w-0 items-center gap-2 rounded-lg px-1 text-left transition-colors hover:bg-hover">
                 <AlignLeft size={14} className="shrink-0 text-muted" />
                 <span className="min-w-0 flex-1 truncate">{basename(diff.path)}</span>
                 <DiffStat added={diff.added} removed={diff.removed} />
               </button>
             ))}
+            {changes.length > CHANGES_SHOWN && (
+              <button type="button" onClick={() => setShowAll(!showAll)} className="-mx-1 flex h-7 items-center gap-1 rounded-lg px-1 text-muted transition-colors hover:text-fg">
+                {showAll ? 'Show less' : `Show ${changes.length - CHANGES_SHOWN} more`}
+                <ChevronRight size={13} className={cn('transition-transform', showAll ? '-rotate-90' : 'rotate-90')} />
+              </button>
+            )}
           </div>
         </div>
       )}
       {(answer || !folded) && (
-        <div className="flex h-7 items-center gap-1.5 text-[12px] text-subtle">
+        <div className="flex h-7 items-center gap-2 text-[14px] text-subtle">
           {!folded && <span>{item.interrupted ? `Stopped after ${formatDuration(item.durationMs)}` : `Worked for ${formatDuration(item.durationMs)}`}</span>}
-          {answer && <CopyButton text={answer} label="Copy response" size={13} className="-ml-1" />}
+          {answer && <CopyButton text={answer} label="Copy response" size={14} className="-ml-1" />}
           {answer && <span title={new Date(item.ts + (item.durationMs ?? 0)).toLocaleString()}>{(() => { const ago = relativeTime(item.ts + (item.durationMs ?? 0)); return ago === 'now' ? 'just now' : `${ago} ago` })()}</span>}
         </div>
       )}
@@ -294,16 +303,16 @@ function WorkGroup({ item, blocks, ctx }: { item: TurnItem; blocks: Block[]; ctx
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const label = item.interrupted ? `Stopped after ${formatDuration(item.durationMs)}` : `Worked for ${formatDuration(item.durationMs)}`
   return (
-    <div>
+    <div className="py-1">
       <button
         type="button"
         onClick={blocks.length ? () => setOpen(!open) : undefined}
         disabled={!blocks.length}
         aria-expanded={blocks.length ? open : undefined}
-        className={cn('group/work flex h-7 items-center gap-1.5 text-left text-[13.8px] text-muted', blocks.length ? 'hover:text-fg' : 'cursor-default')}
+        className={cn('group/work flex h-7 items-center gap-1.5 text-left text-[15px] text-muted', blocks.length ? 'hover:text-fg' : 'cursor-default')}
       >
         <span>{label}</span>
-        {blocks.length > 0 && <ChevronRight size={13} className={cn('shrink-0 text-subtle opacity-0 transition-all group-hover/work:opacity-100', open && 'rotate-90 opacity-100')} />}
+        {blocks.length > 0 && <ChevronRight size={14} className={cn('shrink-0 text-subtle opacity-0 transition-all group-hover/work:opacity-100', open && 'rotate-90 opacity-100')} />}
       </button>
       {blocks.length > 0 && (
         <div className="fold" data-open={open} inert={!open}>
@@ -397,13 +406,6 @@ function buildBlocks(items: Item[], all: Item[], topLevel: boolean, compact = fa
     if (presented.length) blocks.push({ type: 'present', items: presented, key: turnKey })
   }
   return blocks
-}
-
-function hasLiveActivity(item: Item): boolean {
-  if (isHiddenAgentMessage(item)) return false
-  if (item.kind === 'assistant') return !!item.streaming && !!item.text.trim()
-  if (item.kind === 'reasoning') return !!item.streaming
-  return item.kind === 'tool' && (item.status === 'running' || item.status === 'pending' || item.status === 'awaiting')
 }
 
 function Blocks({ blocks, ctx, running = false, stickyMessages = false }: { blocks: Block[]; ctx: TimelineContext; running?: boolean; stickyMessages?: boolean }): ReactNode {
@@ -502,8 +504,8 @@ function useHeldStatus(status: string | undefined, hold: boolean): string | unde
 }
 
 function WorkingIndicator({ since, status }: { since: number; status?: string }): ReactNode {
-  const newUi = useStore((s) => s.settings.newUi)
-  const held = useHeldStatus(status, newUi)
+  // Each status stays up long enough to read, then the changed words roll up into the next.
+  const held = useHeldStatus(status, true)
   const [, tick] = useState(0)
   useEffect(() => {
     const timer = setInterval(() => tick((n) => n + 1), 1000)
@@ -511,10 +513,9 @@ function WorkingIndicator({ since, status }: { since: number; status?: string })
   }, [])
   const elapsed = Date.now() - since
   return (
-    <div className="flex h-7 items-center gap-2 overflow-hidden text-[13.8px] font-[450]">
+    <div className="flex h-7 items-center gap-2 overflow-hidden text-[15px]">
       {/* Only the words that change roll up, the old ones out the top. */}
-      {/* New UI: the white shimmer keeps running while the words change in place, with no rolling and no gap in between. */}
-      <span className="shimmer min-w-0 truncate">{newUi ? <SweepText text={held ?? 'Thinking'} /> : <RollingText text={status ?? 'Planning Next Moves'} />}</span>
+      <span className="shimmer min-w-0 truncate"><RollingText text={held ?? status ?? 'Thinking'} /></span>
       {elapsed > 5000 && <span className="font-mono text-[11px] tabular-nums text-subtle">{formatDuration(elapsed)}</span>}
     </div>
   )
@@ -526,7 +527,9 @@ interface TimelineProps {
   root: string | null
 }
 
-export function AgentTimeline({ chatId, agentId, root }: { chatId: string; agentId: string; root: string | null }): ReactNode {
+/** A subagent's work. In the side panel (`panel`), `shown` says whether its tab is the one in front. Permission requests from any subagent of the chat come up under it, so they can be answered without opening the one that asked. */
+export function AgentTimeline({ chatId, agentId, root, panel = false, shown = true }: { chatId: string; agentId: string; root: string | null; panel?: boolean; shown?: boolean }): ReactNode {
+  const panelOpen = useStore((s) => s.panelOpen)
   const items = useStore((s) => s.items[chatId])
   const compact = useStore((s) => s.settings.toolDensity === 'compact')
   const scroller = useRef<HTMLDivElement>(null)
@@ -544,11 +547,24 @@ export function AgentTimeline({ chatId, agentId, root }: { chatId: string; agent
     return { ctx, agent, activity: children.get(agentId) ?? [] }
   }, [items, chatId, agentId, root, compact])
   useLayoutEffect(() => { if (follow.current && scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight }, [items])
+  const running = agent?.status === 'running'
   return (
-    <div ref={scroller} onScroll={() => { const el = scroller.current; if (el) follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60 }} className="chat-surface h-full overflow-y-auto px-5 py-4">
-      <div className="mb-3 flex items-center gap-2 text-[13px] font-medium"><span className={cn(agent?.status === 'running' && 'shimmer')}>{agent?.title ?? 'Subagent'}</span><span className="text-[11px] font-normal text-subtle">{agent?.status === 'done' ? 'Completed' : agent?.status === 'error' ? 'Failed' : 'Working'}</span></div>
-      {activity.length ? ctx.renderBlocks(activity) : <div className="text-[12px] text-subtle">{agent?.status === 'running' ? 'Starting…' : 'No recorded activity.'}</div>}
-      {agent?.output && agent.status !== 'running' && !activity.some((item) => item.kind === 'assistant' && !!item.text.trim()) && <Markdown text={agent.output} root={root} />}
+    <div className="chat-surface flex h-full min-h-0 flex-col">
+      <div ref={scroller} onScroll={() => { const el = scroller.current; if (el) follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60 }} className="min-h-0 flex-1 overflow-y-auto">
+        {/* The same column as the chat, so a subagent's work reads the way the chat's does. */}
+        <div className="chat-column mx-auto w-full max-w-[780px] px-6 pb-10 pt-4">
+          <div className="flex h-7 items-center gap-2 text-[15px] text-muted">
+            <span className={cn('min-w-0 truncate', running && 'shimmer')}>{agent?.title ?? 'Subagent'}</span>
+            <span className="shrink-0 text-[12px] text-subtle">{agent?.status === 'done' ? 'Completed' : agent?.meta?.stopped ? 'Stopped' : agent?.status === 'error' ? 'Failed' : 'Working'}</span>
+            {running && <StopAgentButton chatId={chatId} agentId={agentId} className="ml-auto" />}
+          </div>
+          {activity.length ? ctx.renderBlocks(activity) : <div className="py-1.5 text-[14px] text-subtle">{running ? 'Starting…' : 'No recorded activity.'}</div>}
+          {agent?.output && !running && !activity.some((item) => item.kind === 'assistant' && !!item.text.trim()) && <Markdown text={agent.output} root={root} />}
+          {running && <WorkingIndicator since={agent?.ts ?? Date.now()} status="Working" />}
+        </div>
+      </div>
+      {/* The chat's own message box, sending to this subagent. Its permission requests take the box's place, as they do in the chat. */}
+      <AgentScope.Provider value={agentId}><Composer agent={{ id: agentId, running, shown: shown && (!panel || panelOpen), panel }} /></AgentScope.Provider>
     </div>
   )
 }
@@ -562,7 +578,6 @@ export function Timeline({ chat, items, root }: TimelineProps): ReactNode {
   const fold = useStore((s) => s.settings.foldWork !== false)
   const homeDir = useStore((s) => s.homeDir)
   const newUi = useStore((s) => s.settings.newUi)
-  const expand = useStore((s) => s.settings.expandToolCalls !== false)
 
   const { top, ctx } = useMemo(() => {
     const children = new Map<string, Item[]>()
@@ -636,8 +651,14 @@ export function Timeline({ chat, items, root }: TimelineProps): ReactNode {
   }, [chat.id])
 
   const lastUser = [...top].reverse().find((i) => i.kind === 'user')
-  const hasActivity = top.slice(lastUser ? top.indexOf(lastUser) + 1 : 0).some(hasLiveActivity)
-  const status = chat.compacting ? 'Compacting context' : liveStatus(top.slice(lastUser ? top.indexOf(lastUser) + 1 : 0), root, homeDir, newUi ? 'Thinking' : 'Planning Next Moves')
+  // With tool calls expanded a streaming thought shows its own open "Thinking" block, so the bottom indicator would repeat it; closed, the roller stays.
+  const expand = useStore((s) => s.settings.expandToolCalls !== false)
+  const thinkingLive = top.slice(lastUser ? top.indexOf(lastUser) + 1 : 0).some((item) => item.kind === 'reasoning' && !!item.streaming)
+  const barType = useStore((s) => s.settings.statusBarType ?? 'planning')
+  const barWord = barType === 'working' ? 'Working' : barType === 'thinking' ? 'Thinking' : 'Planning Next Moves'
+  // With tool calls expanded the steps show in the timeline, so the bar keeps to the one chosen word.
+  const live = liveStatus(top.slice(lastUser ? top.indexOf(lastUser) + 1 : 0), root, homeDir, barWord)
+  const status = chat.compacting ? 'Compacting context' : expand && live !== null ? barWord : live
 
   return (
     <div className="relative min-h-0 flex-1">
@@ -655,7 +676,7 @@ export function Timeline({ chat, items, root }: TimelineProps): ReactNode {
           )}
           {chat.reverted && chat.status !== 'running' && <RevertedEditor key={chat.reverted.text} chat={chat} />}
           {chat.reverted && chat.status !== 'running' && undoneBlocks.length > 0 && <div className="undone-turns pt-2"><Blocks blocks={undoneBlocks} ctx={ctx} /></div>}
-          {chat.status === 'running' && (!expand ? status !== null && <WorkingIndicator since={chat.runStartedAt ?? lastUser?.ts ?? Date.now()} status={status} /> : (!hasActivity || chat.compacting) && <WorkingIndicator since={chat.runStartedAt ?? lastUser?.ts ?? Date.now()} status={chat.compacting ? status ?? undefined : undefined} />)}
+          {chat.status === 'running' && status !== null && (chat.compacting || !(expand && thinkingLive && status === 'Thinking')) && <WorkingIndicator since={chat.runStartedAt ?? lastUser?.ts ?? Date.now()} status={status} />}
         </div>
         </ScrolledContext.Provider>
       </div>

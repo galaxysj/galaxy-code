@@ -142,6 +142,7 @@ export class Session {
     if (record) recordUsage(this.chat.modelKey, input, output, cost)
     this.patchChat({
       usage: {
+        ...usage,
         inputTokens: usage.inputTokens + input,
         outputTokens: usage.outputTokens + output,
         cost: usage.cost + cost,
@@ -248,9 +249,32 @@ export class Session {
     })
   }
 
+  /** Passes the user's message to the running subagent with this ID, whichever of this chat's teams started it. */
+  /** Stops the running subagent with this ID, and what it started. */
+  stopAgent(agentId: string): boolean {
+    return [...(this.team ? [this.team] : []), ...this.background].some((team) => team.has(agentId) && team.stop(agentId))
+  }
+
+  /** Applies a model, effort or speed picked for one running subagent. */
+  configureAgent(agentId: string, patch: Partial<Pick<Turn, 'model' | 'effort' | 'fast' | 'ultrafast' | 'ultra' | 'permissionMode'>>): boolean {
+    return [...(this.team ? [this.team] : []), ...this.background].some((team) => team.has(agentId) && team.configure(agentId, patch))
+  }
+
+  tellAgent(agentId: string, text: string): boolean {
+    return [...(this.team ? [this.team] : []), ...this.background].some((team) => team.has(agentId) && team.tell(agentId, text))
+  }
+
+  holdsApproval(approvalId: string): boolean {
+    return this.approvals.has(approvalId)
+  }
+
   resolveApproval(approvalId: string, decision: 'allow' | 'allow-session' | 'deny', note?: string): void {
     const pending = this.approvals.get(approvalId)
-    if (!pending) return
+    if (!pending) {
+      // A subagent asked: the request shows in the chat, but the subagent holds it.
+      for (const team of [...(this.team ? [this.team] : []), ...this.background]) if (team.resolveApproval(approvalId, decision, note)) return
+      return
+    }
     const item = this.item<ToolItem>(pending.itemId)
     if (decision === 'allow-session' && item?.approval?.sessionKey) {
       const allow = new Set(this.doc.engine.sessionAllow ?? [])
@@ -346,7 +370,6 @@ export class Session {
   }
 
   /** Marks anything still live as finished so the UI stops spinning. */
-  /** Ends everything still streaming or running, except what `keep` holds, such as subagents left running in the background. */
   /**
    * The subagents in this chat as the agent's context describes them: those still running, including ones an earlier
    * turn left in the background, and those the current turn has started. Empty when there are none.
@@ -360,6 +383,12 @@ export class Session {
     return lines.join('\n')
   }
 
+  /** Every subagent of this chat's teams, those of earlier turns included, with what it was asked and when it began. */
+  subagents(): { id: string; name: string; parent: string; state: 'running' | 'done' | 'error'; task: string; startedAt: number }[] {
+    return [...new Set([...(this.team ? [this.team] : []), ...this.background])].flatMap((team) => team.status())
+  }
+
+  /** Ends everything still streaming or running, except what `keep` holds, such as subagents left running in the background. */
   settle(interrupted: boolean, keep?: (item: Item) => boolean): void {
     this.flushDeltas()
     for (const item of this.doc.items) {

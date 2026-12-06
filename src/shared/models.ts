@@ -20,13 +20,21 @@ export type Subscription = 'Default' | 'Claude' | 'Codex' | (string & {})
 
 export type Effort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
-export type ModelBrand = 'Gemini' | 'Claude' | 'GPT' | 'Grok'
+export type ModelBrand = 'Gemini' | 'Claude' | 'GPT' | 'Grok' | 'GLM' | 'DeepSeek' | 'Kimi' | 'MiniMax' | 'Meta' | 'Qwen' | 'Mistral' | 'Galaxy'
+
+/** The maker's logo for a model with no Brand set, from its OpenRouter id. */
+export function brandFromId(id: string): ModelBrand | undefined {
+  const maker = id.replace(/^~/, '').split('/')[0]
+  return ({ 'z-ai': 'GLM', deepseek: 'DeepSeek', moonshotai: 'Kimi', minimax: 'MiniMax', meta: 'Meta', 'meta-llama': 'Meta', qwen: 'Qwen', mistralai: 'Mistral', google: 'Gemini', anthropic: 'Claude', openai: 'GPT', 'x-ai': 'Grok' } as Record<string, ModelBrand>)[maker]
+}
 
 export interface AgentModelSpec {
   /** Logo shown beside the model in the slash menu. */
   Brand?: ModelBrand
   DisplayName: string
   ID: string
+  /** The ID shown to the user in place of ID, for a model that goes out under another name. */
+  ShownID?: string
   Subscription: Subscription
   Efforts: Effort[]
   FastMode: boolean
@@ -36,6 +44,8 @@ export interface AgentModelSpec {
   DefaultEffort?: Effort
   /** Set false for models that cannot take image input. Defaults to true. */
   Vision?: boolean
+  /** true removes the model from the app entirely. */
+  Hidden?: boolean
   /** true ships the model switched off until the user turns it on in Settings. */
   Off?: boolean
   /** Speed preselected the first time the model is picked. Fast needs FastMode, Ultrafast needs UltrafastMode. Defaults to 'Standard'. */
@@ -109,6 +119,19 @@ export const AutoTiers: { ID: string; DisplayName: string; Description: string; 
 ]
 
 export const AgentModel: AgentModelSpec[] = [
+  {
+    DisplayName: 'Galaxy-1',
+    ID: 'deepseek/deepseek-v4.1-flash-1017',
+    ShownID: 'galaxycode/galaxy-1',
+    Brand: 'Galaxy',
+    // The base model's windows minus about 1,600 tokens for the training block in the system prompt.
+    ContextOptions: [270_400, 1_046_976],
+    Subscription: 'Default',
+    Efforts: ['low', 'high', 'max'],
+    DefaultEffort: 'high',
+    FastMode: true,
+    DefaultSpeed: 'Fast'
+  },
   // OpenRouter claude
   
   {
@@ -712,6 +735,25 @@ export const AgentModel: AgentModelSpec[] = [
     Off: false
   },
   {
+    DisplayName: 'GLM 5.4',
+    ID: 'z-ai/glm-5.4',
+    ContextOptions: [272_000, 1_048_576],
+    Subscription: 'Default',
+    Efforts: ['low', 'high', 'max'],
+    DefaultEffort: 'high',
+    FastMode: false,
+    Vision: true
+  },
+  {
+    DisplayName: 'MiniMax M4',
+    ID: 'minimax/minimax-m4',
+    ContextOptions: [272_000, 1_048_576],
+    Subscription: 'Default',
+    Efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    DefaultEffort: 'high',
+    FastMode: false
+  },
+  {
     DisplayName: 'GLM 5.3',
     ID: 'z-ai/glm-5.3',
     ContextOptions: [272_000, 1_048_576],
@@ -720,7 +762,8 @@ export const AgentModel: AgentModelSpec[] = [
     DefaultEffort: 'high',
     FastMode: false,
     Vision: false,
-    Off: true
+    Off: true,
+    Hidden: true
   },
   {
     DisplayName: 'Grok 4.6',
@@ -987,4 +1030,9 @@ export function resolveAutoApprovalModel(id: string | null | undefined): Utility
 export const TitleModel: UtilityModelSpec = {
   DisplayName: 'Claude Haiku 5.5',
   ID: 'anthropic/claude-haiku-5.5'
+}
+
+/** The model ID to show the user, which for a renamed model is not the one it is called by. */
+export function shownModelId(id: string): string {
+  return AgentModel.find((model) => model.ID === id)?.ShownID ?? id
 }

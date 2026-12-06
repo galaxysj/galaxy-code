@@ -68,7 +68,7 @@ export function ProjectFilesPane({ tab, available, renderFile }: { tab: Extract<
   const [results, setResults] = useState<ProjectFileEntry[]>([])
   const [searching, setSearching] = useState(false)
   const [error, setError] = useState('')
-  const [selected, setSelected] = useState<OpenFile | null>(null)
+  const [selected, setSelected] = useState<OpenFile | null>(() => (tab.path ? { path: tab.path, nonce: 0 } : null))
   const [treeOpen, setTreeOpen] = useState(true)
   const [searchOpen, setSearchOpen] = useState(false)
   /** Files viewed in this tab, for back and forward. */
@@ -88,6 +88,13 @@ export function ProjectFilesPane({ tab, available, renderFile }: { tab: Extract<
   const [clipboard, setClipboard] = useState<string[]>([])
   const menuAnchor = useRef<HTMLDivElement>(null)
   const navigating = useRef(false)
+  // The tab carries the shown file, so its title and menu follow it, and a rename or delete from the tab menu comes back here.
+  useEffect(() => {
+    if (tab.path !== selected?.path) setSelected(tab.path ? { path: tab.path, nonce: 0 } : null)
+  }, [tab.path]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (tab.path !== selected?.path) useStore.getState().updatePanelTab(tab.id, { path: selected?.path })
+  }, [selected?.path]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const path = selected?.path
     if (!path) return

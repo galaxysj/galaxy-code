@@ -1,10 +1,10 @@
 import { Check, ChevronDown, ChevronLeft, RotateCcw, Search, Sparkles, Zap } from 'lucide-react'
 import { AUTO_MODEL, autoPickerStops, isAcpAutoName, needsCredits, PREMIUM_MODEL, type ProviderId } from '@shared/catalog'
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AcpLibrary } from '@shared/acp-registry'
 import { EFFORT_LABELS, type AcpConfigOption, type Effort, type ResolvedModel, type Subscription } from '@shared/types'
 import { cn } from '../lib/utils'
-import { rememberedRunOptions, useChatId, useRunConfig, useStore } from '../store'
+import { AgentScope, rememberedRunOptions, useChatId, useRunConfig, useStore } from '../store'
 import { Popover, Switch } from './ui'
 
 export function FastIcon({ size = 12 }: { size?: number }): ReactNode {
@@ -219,6 +219,18 @@ function usePickerSource(): ReturnType<typeof useRunConfig> & {
   const setAcpOption = useStore((s) => s.setAcpOption)
   const chatId = useChatId()
   const { acp, model } = config
+  const agentId = useContext(AgentScope)
+  const setAgentRun = useStore((s) => s.setAgentRun)
+  // On a subagent's message box, the choices apply to that subagent alone and stay with its own kind of model.
+  if (agentId && chatId && model && !acp) {
+    return {
+      ...config,
+      models: catalog.filter((entry) => entry.subscription === model.subscription),
+      pick: (key) => setAgentRun(chatId, agentId, { modelKey: key, effort: null }),
+      setOptions: (patch) => { setAgentRun(chatId, agentId, { ...(patch.ultra !== undefined ? { ultra: patch.ultra } : {}), ...(patch.effort ? { effort: patch.effort } : {}), ...(patch.fast !== undefined ? { fast: patch.fast } : {}), ...(patch.ultrafast !== undefined ? { ultrafast: patch.ultrafast } : {}) }) },
+      reset: () => {}
+    }
+  }
   if (!acp || !model) {
     return {
       ...config,

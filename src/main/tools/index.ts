@@ -1,4 +1,3 @@
-import { TASKS_ARTIFACT } from '@shared/artifacts'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -12,7 +11,7 @@ import { errorMessage, isAbortError, oneLine } from '../util'
 const MAX_RESULT = 30_000
 const RESULT_PREVIEW = 2_000
 import { computerTool } from './computer'
-import { editTool, globTool, grepTool, listTool, readTool } from './fs'
+import { deleteTool, editTool, globTool, grepTool, listTool, notebookTool, readTool } from './fs'
 import {
   askTool,
   browserTool,
@@ -23,12 +22,15 @@ import {
   openTool,
   presentTool,
   webFetchTool,
-  webSearchTool
+  webSearchTool,
+  todoTool,
+  searchChatsTool,
+  renameChatTool
 } from './galaxy'
 import { parseEditPatch, patchFiles } from './patch'
 import { eventTool, waitTool } from './events'
 import { lintTool } from './lint'
-import { bashTool } from './shell'
+import { awaitShellTool, bashTool, createRepoTool } from './shell'
 import { str, ToolInputError, type ToolContext, type ToolDef, type ToolResult } from './types'
 
 export const SUBAGENT_TYPES = {
@@ -117,11 +119,18 @@ export const ALL_TOOLS: ToolDef[] = [
   presentTool,
   openTool,
   memoryTool,
-  imageGenerationTool
+  imageGenerationTool,
+  todoTool,
+  deleteTool,
+  notebookTool,
+  awaitShellTool,
+  searchChatsTool,
+  renameChatTool,
+  createRepoTool
 ]
 
 /** Tools Galaxy Code lends to account CLIs. */
-export const BRIDGE_TOOLS: ToolDef[] = [agentTool, messageTool, editTool, lintTool, waitTool, eventTool, browserTool, computerTool, listTabsTool, userControlTool, askTool, presentTool, openTool, memoryTool, imageGenerationTool]
+export const BRIDGE_TOOLS: ToolDef[] = [agentTool, messageTool, editTool, lintTool, waitTool, eventTool, browserTool, computerTool, listTabsTool, userControlTool, askTool, todoTool, presentTool, openTool, memoryTool, imageGenerationTool, searchChatsTool, renameChatTool]
 
 /** Where a chat keeps its artifacts: in the user's home, never inside the project. */
 export const artifactsDir = (chatId: string): string => join(homedir(), '.galaxy', chatId, 'artifacts')
@@ -133,11 +142,11 @@ function planPaths(tool: ToolDef, input: Record<string, unknown>, cwd: string): 
   return patchFiles(parseEditPatch(str(input, 'patch', true), cwd), cwd)
 }
 
-/** Edit limited to Markdown files directly in the chat's artifacts folder (plan.md, task.md and documents). Those writes need no approval. */
+/** Edit limited to Markdown files directly in the chat's artifacts folder (plan.md and documents). Those writes need no approval. */
 function artifactOnly(tool: ToolDef, mode: string): ToolDef {
   return {
     ...tool,
-    description: `${tool.description}\n\n${mode} mode: paths resolve inside the chat's artifacts folder, and only Markdown files directly in it can be written, such as ${PLAN_FILE}, ${TASKS_ARTIFACT} or a document like how-to.md. Use *** Add File to create one and *** Update File to revise it.`,
+    description: `${tool.description}\n\n${mode} mode: paths resolve inside the chat's artifacts folder, and only Markdown files directly in it can be written, such as ${PLAN_FILE} or a document like how-to.md. Use *** Add File to create one and *** Update File to revise it.`,
     approval: undefined,
     async execute(input, ctx) {
       // The plan lives outside the project, so relative paths resolve against the chat's artifacts folder.
@@ -157,10 +166,29 @@ function artifactOnly(tool: ToolDef, mode: string): ToolDef {
   }
 }
 
-/** Ask answers from what it can read. Ask and Plan write only artifacts. */
-export function toolsForMode(mode: Exclude<AgentMode, 'multitask'>): ToolDef[] {
+/** Ask answers from what it can read. Ask and Plan write only artifacts. Multitask only coordinates: it starts and hears from subagents, and asks the user. */
+export function toolsForMode(mode: AgentMode): ToolDef[] {
+  if (mode === 'multitask') return [implementOnly(agentTool), messageTool, eventTool, askTool]
   if (mode === 'ask') return [...EXPLORE_TOOLS, artifactOnly(editTool, 'Ask'), askTool, exploreOnly(agentTool), messageTool]
-  return [...EXPLORE_TOOLS, artifactOnly(editTool, 'Plan'), askTool, exploreOnly(agentTool), messageTool]
+  return [...EXPLORE_TOOLS, artifactOnly(editTool, 'Plan'), todoTool, askTool, exploreOnly(agentTool), messageTool]
+}
+
+/** The Agent tool as Multitask offers it: every subagent is a full one that does the work. There is no Explore type to start. */
+function implementOnly(tool: ToolDef): ToolDef {
+  return {
+    ...tool,
+    description: `Start a subagent that does a piece of work on its own and reports back. It has every tool, looks into the project itself, makes the change, checks it and reports. It begins with no knowledge of this conversation, so the prompt must stand alone: say what to build or fix, what is already known, which files it owns, and what to report. Its report comes back to you, not to the user. Call several in one turn to run them in parallel on independent work.`,
+    parameters: {
+      type: 'object',
+      properties: {
+        description: { type: 'string', description: 'Three to six words naming the job.' },
+        prompt: { type: 'string', description: 'Complete, self-contained instructions for the subagent.' }
+      },
+      required: ['description', 'prompt']
+    },
+    present: (input, ctx) => ({ ...tool.present(input, ctx), meta: { agentType: 'general' } }),
+    execute: (input, ctx) => tool.execute({ ...input, type: 'general' }, ctx)
+  }
 }
 
 /** The Agent tool as Ask and Plan offer it: it only starts Explore subagents, which cannot change anything. */
