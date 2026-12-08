@@ -27,7 +27,7 @@ import {
   type AgentRunPatch
 } from '@shared/types'
 import { disposeAcp, runAcp } from '../engines/acp'
-import { runClaude } from '../engines/claude'
+import { compactClaude, runClaude } from '../engines/claude'
 import { disposeCodex } from '../engines/codex'
 import { compactChat, runNative } from '../engines/native'
 import { CHATGPT_PREFIX } from '../services/chatgpt'
@@ -477,16 +477,21 @@ class ChatManager {
     return result
   }
 
-  /** /compact: folds the chat's history into a summary now, for Galaxy models. */
+  /** /compact: folds the chat's history into a summary now. Claude Code compacts its own session. */
   async compact(chatId: string): Promise<void> {
     const session = this.session(chatId)
     if (session.running) throw new Error('Wait for the chat to finish before compacting.')
     const model = findModel(this.models(), session.chat.modelKey)
-    if (!model || !usesGalaxyTools(model.subscription)) throw new Error('/compact works with Galaxy models and Codex only.')
+    const claude = model?.subscription === 'Claude'
+    if (!model || (!claude && !usesGalaxyTools(model.subscription))) throw new Error('/compact works with Galaxy models, Codex and Claude only.')
     const controller = new AbortController()
     session.controller = controller
     session.patchChat({ status: 'running' })
     try {
+      if (claude) {
+        await compactClaude(session, model, controller.signal)
+        return
+      }
       // A chat that began on another engine, or before the history was kept, has a timeline but no stored history; summarize that.
       const engine = session.doc.engine
       if (!engine.history?.length) {
@@ -652,9 +657,9 @@ class ChatManager {
 
   private async runTurn(session: Session, text: string, attachments: SendInput['attachments'], mentions: PromptMentions = { skills: [], files: [], chats: [], browser: false, tools: [] }, extra: { mode?: AgentMode; plan?: string; event?: string; multitaskStart?: boolean } = {}): Promise<void> {
     const chat = session.chat
-    // Galaxy Code's own tools enforce every mode. ACP agents switch to their own Ask or Plan mode, and multitask with Galaxy's Agent tool.
+    // Galaxy Code's own tools enforce every mode, also for Claude Code. ACP agents switch to their own Ask or Plan mode, and multitask with Galaxy's Agent tool.
     const subscription = findModel(this.models(), chat.modelKey)?.subscription
-    const mode = extra.mode && (usesGalaxyTools(subscription) || acpAgentFor(subscription)) ? extra.mode : undefined
+    const mode = extra.mode && (usesGalaxyTools(subscription) || subscription === 'Claude' || acpAgentFor(subscription)) ? extra.mode : undefined
     const controller = new AbortController()
     session.controller = controller
     const startedAt = Date.now()

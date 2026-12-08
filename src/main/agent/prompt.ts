@@ -502,12 +502,12 @@ export function buildBridgeInstructions(ctx: PromptContext, bridgeTools: string[
     `You are running inside Galaxy Code, a desktop app where the user watches your work in a chat and can open files and a browser beside it.${
       ctx.worktreeBranch ? ` You are working in an isolated git worktree on branch ${ctx.worktreeBranch}, created for this chat.` : ''
     }`,
-    ACTION_FIRST,
+    ...(ctx.mode === 'ask' || ctx.mode === 'plan' ? [] : [ACTION_FIRST]),
     PROGRESS_UPDATES,
     TOOL_PREFERENCE,
     TERMINAL_REPORTING,
     NO_VERIFICATION,
-    ...(bridgeTools.includes('Agent') ? [SUBAGENT_WAITING] : [])
+    ...(bridgeTools.includes('Agent') && ctx.mode !== 'multitask' ? [SUBAGENT_WAITING] : [])
   ]
   if (bridgeTools.length > 0) {
     const notes: Record<string, string> = {
@@ -530,12 +530,13 @@ export function buildBridgeInstructions(ctx: PromptContext, bridgeTools: string[
     }
     parts.push(
       `# Galaxy Code tools\n\nA long result from these tools is cut and says where the full output is saved. A cut result is incomplete: unless what you were looking for is already in the part shown, your very next step must be reading that file. Never answer from a cut result when the answer may be in the part left out, or ask the user to narrow it instead.\n\nThe "galaxy" MCP server provides tools that connect you to the app:\n${bridgeTools
-        .map((name) => `- ${notes[name] ?? name}`)
+        // A mode narrows Agent and Edit, so their own tool descriptions speak for them.
+        .map((name) => `- ${(ctx.mode && (name === 'Agent' || name === 'Edit') ? undefined : notes[name]) ?? name}`)
         .join('\n')}`
     )
   }
   if (bridgeTools.includes('Browser')) parts.push(BROWSER_RULES)
-  if (bridgeTools.includes('TodoWrite')) parts.push(tasksBlock('galaxy.TodoWrite'))
+  if (bridgeTools.includes('TodoWrite') && !ctx.mode) parts.push(tasksBlock('galaxy.TodoWrite'))
   if (bridgeTools.includes('Edit')) parts.push(BRIDGE_TASKS_AND_ARTIFACTS)
   parts.push(liveContextBlock(ctx))
   const instructions = projectInstructionsBlock(ctx, readsOnItsOwn)
@@ -548,5 +549,9 @@ export function buildBridgeInstructions(ctx: PromptContext, bridgeTools: string[
     if (selected) parts.push(selected)
   }
   if (ctx.ultra && bridgeTools.includes('Agent')) parts.push(ULTRA_BLOCK)
+  if (ctx.mode === 'ask') parts.push(ASK_MODE)
+  if (ctx.mode === 'plan') parts.push(planMode())
+  if (ctx.mode === 'multitask') parts.push(MULTITASK_MODE)
+  if (ctx.mode === 'ask' || ctx.mode === 'plan') parts.push('Read, Grep, Glob, WebSearch and WebFetch are your own tools; you have no List tool, so use Glob. The other tools named above are on the "galaxy" MCP server.')
   return parts.join('\n\n')
 }

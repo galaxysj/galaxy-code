@@ -541,7 +541,7 @@ function ContextRing({ used, size, subscription, breakdown }: { used: number; si
   const circumference = 2 * Math.PI * radius
   const auto = usesGalaxyTools(subscription)
   const summary = `Context: ${used.toLocaleString()} of ${size.toLocaleString()} tokens (${Math.round((used / size) * 100)}%)`
-  const hint = auto ? `Compacts automatically at ${limit.toLocaleString()} (90%). Type /compact to do it now.` : ''
+  const hint = auto ? `Compacts automatically at ${limit.toLocaleString()} (90%). Type /compact to do it now.` : subscription === 'Claude' ? 'Type /compact to compact the conversation now.' : ''
   return (
     <span ref={root} className="relative mx-1 flex h-7 w-5 shrink-0 items-center justify-center">
       {open && <ContextCard used={used} size={size} breakdown={breakdown} anchor={root.current} onClose={() => setOpen(false)} />}
@@ -677,9 +677,10 @@ export function Composer({ centered, edit, footer, agent }: { centered?: boolean
   const setRunOptions = useStore((s) => s.setRunOptions)
   const [usageBubble, setUsageBubble] = useState<string | null>(null)
   const chatId = useChatId()
-  // Galaxy Code's own tools enforce the modes; ACP agents take Ask and Plan as their own modes and multitask with Galaxy's Agent tool.
+  // Galaxy Code's own tools enforce the modes, also for Claude Code; ACP agents take Ask and Plan as their own modes and multitask with Galaxy's Agent tool.
   const galaxyTools = usesGalaxyTools(model?.subscription)
-  const modesAvailable = galaxyTools || !!acp
+  const claude = model?.subscription === 'Claude'
+  const modesAvailable = galaxyTools || claude || !!acp
   // The error that stopped the last run stays above the box, with no Continue or Commit chips beside it, until it is dismissed or a message is sent.
   const [dismissedError, setDismissedError] = useState<string | null>(null)
   const errorKey = chat?.error ? `${chat.id}:${chat.updatedAt}:${chat.error}` : null
@@ -687,8 +688,8 @@ export function Composer({ centered, edit, footer, agent }: { centered?: boolean
   const storedMode = useStore((s) => s.composerMode[key])
   const setComposerMode = useStore((s) => s.setComposerMode)
   const mode = modesAvailable ? storedMode : undefined
-  // /compact summarizes a Galaxy model's history; account and ACP agents keep their own context.
-  const canCompact = !edit && !!chat && galaxyTools
+  // /compact summarizes a Galaxy model's history, or asks Claude Code to compact its own session; ACP agents keep their own context.
+  const canCompact = !edit && !!chat && (galaxyTools || claude)
   const compactChat = (): void => {
     if (!chat) return
     void window.galaxy.chats.compact(chat.id).catch((error: unknown) => useStore.getState().notify(String(error instanceof Error ? error.message : error), 'error'))

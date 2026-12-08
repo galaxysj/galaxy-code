@@ -8,7 +8,7 @@ import { TurnWriter, type Session, type Turn } from '../agent/session'
 import { bridge, BRIDGE_SERVER_NAME } from '../services/bridge'
 import { skillNameForPath } from '../services/skills'
 import { store } from '../store'
-import { BRIDGE_TOOLS, messageTool, type ToolEnv } from '../tools'
+import { BRIDGE_TOOLS, messageTool, toolsForMode, type ToolEnv } from '../tools'
 import { bashTool } from '../tools/shell'
 import { makeDiff } from '../tools/diff'
 import { displayPath, errorMessage, isImagePath, oneLine, resolvePath, truncateEnd, which } from '../util'
@@ -235,9 +235,57 @@ function userMcpServers(): NonNullable<Options['mcpServers']> {
   return servers
 }
 
+/** Claude Code's own tools that only read. */
+const BUILTIN_READERS = ['Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch']
+
+/** /compact: Claude Code folds its own session into a summary. */
+export async function compactClaude(session: Session, model: Turn['model'], signal: AbortSignal): Promise<void> {
+  const resume = session.doc.engine.claudeSessionId
+  if (!resume) {
+    session.notice('info', 'There is nothing to compact yet.')
+    return
+  }
+  const { cwd } = await gatherContext(session, { permissionMode: session.chat.permissionMode, modelName: model.name, ultra: false })
+  const account = store.settings.accounts.claude
+  const executable = account.binaryPath.trim() ? await which(account.binaryPath.trim()) : await which('claude')
+  const controller = new AbortController()
+  const onAbort = (): void => controller.abort()
+  signal.addEventListener('abort', onAbort, { once: true })
+  let compacted = false
+  session.patchChat({ compacting: true })
+  try {
+    const options: Options = {
+      cwd,
+      model: model.id,
+      abortController: controller,
+      resume,
+      ...(session.doc.engine.forkClaude ? { forkSession: true } : {}),
+      tools: [],
+      strictMcpConfig: true,
+      settingSources: ['user', 'project', 'local'],
+      ...(executable ? { pathToClaudeCodeExecutable: executable } : {})
+    }
+    for await (const message of query({ prompt: '/compact', options })) {
+      if (message.type === 'system' && message.subtype === 'init') {
+        session.doc.engine.claudeSessionId = message.session_id
+        delete session.doc.engine.forkClaude
+        store.touchDoc(session.id)
+      } else if (message.type === 'system' && message.subtype === 'compact_boundary') {
+        compacted = true
+        const tokens = message.compact_metadata.post_tokens
+        if (tokens) session.patchChat({ usage: { ...session.chat.usage, contextTokens: tokens } })
+      } else if (message.type === 'result') break
+    }
+  } finally {
+    signal.removeEventListener('abort', onAbort)
+    session.patchChat({ compacting: false })
+  }
+  session.notice('info', compacted ? 'Earlier conversation was summarized to free up context.' : 'There is nothing to compact yet.')
+}
+
 /** Runs a turn through the user's Claude Code login using the Claude Agent SDK. */
 export async function runClaude(session: Session, turn: Turn): Promise<void> {
-  const ctx = await gatherContext(session, { permissionMode: turn.permissionMode, modelName: turn.model.name, ultra: turn.ultra })
+  const ctx = await gatherContext(session, { permissionMode: turn.permissionMode, modelName: turn.model.name, ultra: turn.ultra && !turn.mode, mode: turn.mode })
   const cwd = ctx.cwd
 
   // Claude Code has its own question and task tools, so those are not bridged. Shell commands are: Claude Code's own
@@ -245,7 +293,15 @@ export async function runClaude(session: Session, turn: Turn): Promise<void> {
   // shells belong to the app and keep running.
   // An Explore subagent only reads and messages.
   const explore = session.agentId !== 'main' && session.subagentType === 'explore'
-  const bridged = explore ? [messageTool] : [...BRIDGE_TOOLS, bashTool].filter((t) => t.name !== 'Ask' && t.name !== 'Task')
+  // Ask, Plan and Multitask lend the same limited tools as Galaxy Code's engine; reading stays with Claude Code's own tools.
+  const bridged = explore
+    ? [messageTool]
+    : turn.mode
+      ? toolsForMode(turn.mode).filter((t) => !BUILTIN_READERS.includes(t.name) && t.name !== 'List')
+      : [...BRIDGE_TOOLS, bashTool].filter((t) => t.name !== 'Ask' && t.name !== 'Task')
+  // Where nothing may change, only the reading tools and Galaxy Code's server are there: no other built-ins or MCP servers.
+  const restricted = explore || !!turn.mode
+  const builtins = turn.mode === 'multitask' ? ['ToolSearch'] : [...BUILTIN_READERS, 'ToolSearch']
   const env: ToolEnv = { session, cwd, signal: turn.signal, permissionMode: turn.permissionMode, skills: ctx.skills }
   const handle = await bridge.register(bridged, env)
 
@@ -359,7 +415,8 @@ export async function runClaude(session: Session, turn: Turn): Promise<void> {
     canUseTool,
     settingSources: ['user', 'project', 'local'],
     systemPrompt: { type: 'preset', preset: 'claude_code', append: buildBridgeInstructions(ctx, bridged.map((t) => t.name), turn.mentions, 'CLAUDE.md') },
-    mcpServers: { ...userMcpServers(), [BRIDGE_SERVER_NAME]: { type: 'http', url: handle.url, timeout: 60 * 60 * 1000 } },
+    mcpServers: { ...(restricted ? {} : userMcpServers()), [BRIDGE_SERVER_NAME]: { type: 'http', url: handle.url, timeout: 60 * 60 * 1000 } },
+    ...(restricted ? { tools: builtins, strictMcpConfig: true } : {}),
     env: { ...(process.env as Record<string, string>), CLAUDE_AGENT_SDK_CLIENT_APP: 'galaxy-code/2.0.0' },
     stderr: (data) => {
       stderr.push(data)
