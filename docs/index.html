@@ -720,14 +720,14 @@
       })
     })
 
-    // Point the download button at the newest release's installer (the PKG, else the DMG). Pre-releases count, since
+    // Point the download button at the newest release's installer (the DMG, else the PKG). Pre-releases count, since
     // /releases/latest skips them; the Releases page stays as the fallback link.
     fetch('https://api.github.com/repos/galaxysj/galaxy-code/releases?per_page=10', { headers: { Accept: 'application/vnd.github+json' } })
       .then(function (response) { return response.ok ? response.json() : [] })
       .then(function (releases) {
         var release = releases.find(function (entry) { return !entry.draft && entry.assets.some(isInstaller) })
         if (!release) return
-        var asset = release.assets.find(isPkg) || release.assets.find(isDmg)
+        var asset = release.assets.find(isDmg) || release.assets.find(isPkg)
         document.getElementById('download').href = asset.browser_download_url
         var arch = /arm64/.test(asset.name) ? 'Apple silicon' : /x64|intel/i.test(asset.name) ? 'Intel' : 'macOS'
         var size = Math.round(asset.size / 1048576) + ' MB'
