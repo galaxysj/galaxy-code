@@ -1,0 +1,54 @@
+name: Bug report
+description: Something is broken or behaves differently than expected.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for reporting. Please search existing issues first.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. See error
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      placeholder: "2.0.0"
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - macOS
+        - Windows
+        - Linux
+        - Other
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Model or provider involved
+      options:
+        - Galaxy-1 / Galaxy models
+        - Claude (account)
+        - Codex / ChatGPT (account)
+        - OpenRouter
+        - Direct provider key (BYOK)
+        - Custom provider
+        - Not sure / not model-related
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Do not paste API keys or personal data.
+      render: shell
