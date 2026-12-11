@@ -6,7 +6,7 @@ import { AUTO_MODEL, autoTierModels, isAutoId, BYOK_PROVIDERS, byokProvider, dir
 import { resolveAutoApprovalModel, TitleModel, type Effort } from '@shared/models'
 import type { CustomProvider } from '@shared/types'
 import { store } from '../store'
-import { galaxy1Upstream } from '../agent/galaxy1'
+import { GALAXY_1_ID, galaxy1Upstream } from '../agent/galaxy1'
 import { CHATGPT_API, CHATGPT_PREFIX, chatgptHeaders } from './chatgpt'
 import { errorMessage, oneLine } from '../util'
 
@@ -59,7 +59,9 @@ function customBase(provider: CustomProvider): string {
 
 /** Where a model's request goes: its own provider when a key is saved for it, else OpenRouter. */
 function routeFor(requested: string): Route {
-  const model = galaxy1Upstream(requested)
+  // Galaxy-1 is served only by OpenRouter, so its fine-tuning never goes to another provider, even with that provider's key saved.
+  if (requested === GALAXY_1_ID) return { base: OPENROUTER_API, headers: authHeaders(), model: galaxy1Upstream(requested), provider: null, api: 'chat' }
+  const model = requested
   const custom = parseCustomModel(model)
   if (custom) {
     const provider = customProvider(custom.providerId)
