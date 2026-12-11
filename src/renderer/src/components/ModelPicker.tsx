@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronLeft, RotateCcw, Search, Sparkles, Zap } from 'lucide-react'
+import { Check, ChevronDown, RotateCcw, Search, Zap } from 'lucide-react'
 import { AUTO_MODEL, autoPickerStops, isAcpAutoName, needsCredits, PREMIUM_MODEL, type ProviderId } from '@shared/catalog'
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AcpLibrary } from '@shared/acp-registry'
@@ -63,6 +63,8 @@ function AutoTierDropdown({ model, onPick }: { model: ResolvedModel; onPick(key:
   )
 }
 
+const CREDIT_LOCK_NOTE = "You've used all your credits. Add a BYOK key or credits to keep using other models."
+
 function useCreditLock(): { locked: boolean; note: boolean; isLocked(model: ResolvedModel): boolean } {
   const locked = useStore((s) => s.creditsLocked)
   const secrets = useStore((s) => s.secrets)
@@ -72,86 +74,6 @@ function useCreditLock(): { locked: boolean; note: boolean; isLocked(model: Reso
   return { locked, note: locked && !byok, isLocked: (model) => locked && needsCredits(model, secrets, settings) }
 }
 
-const CREDIT_LOCK_NOTE = "You've used all your credits. Add a BYOK key or credits to keep using other models."
-
-function ModelList({ models, acp, current, subscription, onPick, onBack, onClose }: { models: ResolvedModel[]; acp: boolean; current: ResolvedModel | null; subscription: Subscription | null; onPick(key: string): void; onBack(): void; onClose(): void }): ReactNode {
-  const { note, isLocked } = useCreditLock()
-  const hasKey = useStore((s) => s.secrets.openRouterKey || s.settings.customProviders.length > 0 || Object.keys(s.secrets.providerKeys).some((id) => !s.settings.disabledProviders.includes(id as ProviderId)))
-  const [query, setQuery] = useState('')
-
-  // Galaxy's Auto, or the Auto an ACP agent lists among its own models.
-  const autoKey = acp ? models.find((m) => m.auto)?.key : subscription === 'Default' ? AUTO_MODEL.key : undefined
-
-  const groups = useMemo(() => {
-    const needle = query.trim().toLowerCase()
-    const visible = models.filter((m) => m.enabled && !m.auto && !isLocked(m) && m.subscription === subscription && (!needle || m.name.toLowerCase().includes(needle) || m.id.toLowerCase().includes(needle)))
-    return subscription && visible.length > 0 ? [{ subscription, models: visible }] : []
-  }, [models, query, subscription, isLocked])
-
-  return (
-    <div className="picker-view">
-      <div className="flex h-9 items-center gap-1 border-b border-line pl-1 pr-3">
-        <button type="button" title="Back" onClick={onBack} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-hover hover:text-fg">
-          <ChevronLeft size={15} />
-        </button>
-        <Search size={13} className="shrink-0 text-subtle" />
-        <input
-          autoFocus
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && groups[0]?.models[0]) onPick(groups[0].models[0].key)
-          }}
-          placeholder="Search models"
-          className="ml-1 h-full min-w-0 flex-1 bg-transparent text-[12.5px] placeholder:text-subtle"
-        />
-      </div>
-      <div className="max-h-[300px] overflow-y-auto p-1">
-        {note && <p className="px-2 pb-2 pt-1 text-[11.5px] leading-snug text-subtle">{CREDIT_LOCK_NOTE}</p>}
-        {autoKey && !query.trim() && (
-          <button
-            type="button"
-            onClick={() => onPick(autoKey)}
-            className={cn('mb-1 flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[12px] transition-colors hover:bg-hover', current?.auto ? 'text-fg' : 'text-muted')}
-          >
-            <Sparkles size={12} className="shrink-0 text-subtle" />
-            <span className="min-w-0 flex-1 truncate">Auto</span>
-            <span className="flex w-3.5 shrink-0 justify-end">{current?.auto && <Check size={13} />}</span>
-          </button>
-        )}
-        {groups.length === 0 && <div className="px-3 py-6 text-center text-[12px] text-subtle">{subscription ? 'No models match.' : 'Choose a signed-in subscription or Galaxy.'}</div>}
-        {groups.map((group) => (
-          <div key={group.subscription} className="mb-1 last:mb-0">
-            <div className="flex h-6 items-center justify-between px-2 text-[11px] font-medium text-subtle">
-              <span>{SUBSCRIPTION_LABELS[group.subscription] ?? group.subscription}</span>
-              {group.subscription === 'Default' && !hasKey && (
-                <button type="button" className="text-warn hover:underline" onClick={() => useStore.setState({ settingsOpen: 'providers' })}>
-                  Add API key
-                </button>
-              )}
-            </div>
-            {group.models.map((entry) => (
-              <button
-                key={entry.key}
-                type="button"
-                onClick={() => onPick(entry.key)}
-                className={cn(
-                  'flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[12px] transition-colors hover:bg-hover',
-                  entry.key === current?.key ? 'text-fg' : 'text-muted'
-                )}
-              >
-                <span className="min-w-0 flex-1 truncate">{entry.name}</span>
-                {entry.fastMode && <Zap size={11} className="shrink-0 text-subtle" />}
-                <span className="flex w-3.5 shrink-0 justify-end">{entry.key === current?.key && <Check size={13} />}</span>
-              </button>
-            ))}
-          </div>
-        ))}
-      </div>
-      {!acp && <ConfigureModels onOpen={onClose} />}
-    </div>
-  )
-}
 
 /** Short label for a context size: 300K, 1M. */
 function contextLabel(tokens: number): string {
@@ -435,6 +357,7 @@ function ListPicker({ noUltra }: { noUltra: boolean }): ReactNode {
           )}
           {/* Auto and Premium pick the model themselves, so the list stays closed until it is turned off or a search starts. */}
           {(!auto || !!needle) && <div className="shrink-0 p-[5px]">
+            {note && <p className="px-2 pb-2 pt-1 text-[11.5px] leading-snug text-subtle">{CREDIT_LOCK_NOTE}</p>}
             {visible.length === 0 && <div className="px-3 py-6 text-center text-[12px] text-subtle">{subscription ? 'No models match.' : 'Choose a signed-in subscription or Galaxy.'}</div>}
             {visible.map((entry) => {
               const checked = entry.key === model?.key

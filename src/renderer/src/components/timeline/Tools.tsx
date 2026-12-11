@@ -1389,7 +1389,7 @@ export function isCompactable(item: Item): item is ToolItem {
 }
 
 export function isBrowsing(item: Item): item is ToolItem {
-  return item.kind === 'tool' && (item.tool === 'browser' || (item.tool === 'webfetch' && item.status !== 'awaiting'))
+  return item.kind === 'tool' && item.tool === 'browser'
 }
 
 /** A Bash call that only stops a running shell or sends it input. */

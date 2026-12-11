@@ -25,7 +25,6 @@ import type {
   Settings,
   UiEvent,
   WorktreeMergeStrategy,
-  Effort,
   AgentRunPatch
 } from '@shared/types'
 import { manager } from './agent/manager'
@@ -49,7 +48,7 @@ import { ensureSkillsDir, listSkills, projectSkillsDir, userSkillsDir } from './
 import { store } from './store'
 import { REQUIRED_DOMAINS } from '@shared/catalog'
 import { autoImports, findInProject, type AutoImportRequest } from './services/autoImport'
-import { errorMessage, exists, expandHome, isImagePath, looksBinary, mimeOf, newId, run } from './util'
+import { errorMessage, exists, expandHome, isImagePath, looksBinary, mimeOf, newId } from './util'
 
 type Handler = (...args: never[]) => unknown
 

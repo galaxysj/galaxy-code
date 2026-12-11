@@ -138,7 +138,7 @@ export const artifactsDir = (chatId: string): string => join(homedir(), '.galaxy
 /** The one file Plan mode writes. A new plan rewrites it instead of adding another file. */
 export const PLAN_FILE = 'plan.md'
 
-function planPaths(tool: ToolDef, input: Record<string, unknown>, cwd: string): string[] {
+function planPaths(input: Record<string, unknown>, cwd: string): string[] {
   return patchFiles(parseEditPatch(str(input, 'patch', true), cwd), cwd)
 }
 
@@ -151,7 +151,7 @@ function artifactOnly(tool: ToolDef, mode: string): ToolDef {
     async execute(input, ctx) {
       // The plan lives outside the project, so relative paths resolve against the chat's artifacts folder.
       const dir = artifactsDir(ctx.session.id)
-      const paths = planPaths(tool, input, dir)
+      const paths = planPaths(input, dir)
       const outside = paths.filter((path) => dirname(path) !== dir || !/\.md$/i.test(path))
       if (outside.length) throw new Error(`${mode} mode can only write Markdown files in ${dir}/. Not allowed: ${outside.join(', ')}`)
       await mkdir(dir, { recursive: true })
