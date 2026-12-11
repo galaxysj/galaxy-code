@@ -63,3 +63,14 @@ Out of scope:
 - Change only what the task needs. No unrelated refactors, renames or new files.
 - Before you finish, check the full requirement once more against your change, and run the tests one last time.
 </fine_tuning>`
+
+/** The ID Galaxy-1 is listed and saved under in the model registry. */
+export const GALAXY_1_ID = 'galaxycode/galaxy-1'
+
+/** The model Galaxy-1 actually runs on. Requests for Galaxy-1 are sent to it. */
+const GALAXY_1_BASE_MODEL = 'deepseek/deepseek-v4.1-flash-1017'
+
+/** Rewrites Galaxy-1's registry ID to the model that serves it; every other ID passes through unchanged. */
+export function galaxy1Upstream(model: string): string {
+  return model === GALAXY_1_ID ? GALAXY_1_BASE_MODEL : model
+}

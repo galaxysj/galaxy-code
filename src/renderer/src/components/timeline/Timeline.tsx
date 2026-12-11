@@ -355,12 +355,6 @@ function buildBlocks(items: Item[], all: Item[], topLevel: boolean, compact = fa
       else blocks.push({ type: 'explore', items: [item], key: item.id, scope })
       continue
     }
-    if (isBrowsing(item)) {
-      const last = blocks[blocks.length - 1]
-      if (last?.type === 'browse') last.items.push(item)
-      else blocks.push({ type: 'browse', items: [item], key: item.id, scope })
-      continue
-    }
     if (item.kind === 'tool' && item.tool === 'computer') {
       const last = blocks[blocks.length - 1]
       const app = computerApp(item)
@@ -369,6 +363,12 @@ function buildBlocks(items: Item[], all: Item[], topLevel: boolean, compact = fa
         last.items.push(item)
         last.app ??= app
       } else blocks.push({ type: 'computer', items: [item], key: item.id, scope, app })
+      continue
+    }
+    if (isBrowsing(item)) {
+      const last = blocks[blocks.length - 1]
+      if (last?.type === 'browse') last.items.push(item)
+      else blocks.push({ type: 'browse', items: [item], key: item.id, scope })
       continue
     }
     if (item.kind === 'reasoning' || isExplore(item)) {
@@ -577,7 +577,6 @@ export function Timeline({ chat, items, root }: TimelineProps): ReactNode {
   const compact = useStore((s) => s.settings.toolDensity === 'compact')
   const fold = useStore((s) => s.settings.foldWork !== false)
   const homeDir = useStore((s) => s.homeDir)
-  const newUi = useStore((s) => s.settings.newUi)
 
   const { top, ctx } = useMemo(() => {
     const children = new Map<string, Item[]>()

@@ -36,7 +36,6 @@ import {
   type AnalyticsRow,
   type AutoRouterSettings,
   type BrowserDataKind,
-  type BrowserLinkTarget,
   type BrowserSearchEngine,
   type ComputerMode,
   type ComputerImageFormat,
@@ -60,7 +59,7 @@ import {
 } from '@shared/types'
 import { AUTO_FREE_STOP, AUTO_MODEL, AUTO_STOP_IDS, autoRouterOf, isAutoId, isLatestAlias, latestOwner, BYOK_PROVIDERS, customModelId, REQUIRED_DOMAINS, resolveImageModels, routableModelName, unavailableAccounts, type ByokProvider } from '@shared/catalog'
 import { AcpAgents, AcpLibrary } from '@shared/acp-registry'
-import { AutoApprovalModel, AutoTiers, CommitMessageModel, CompletionModel, InlineModel, resolveAutoApprovalModel, shownModelId, usableUtilityModels, utilityModelLabel } from '@shared/models'
+import { AutoApprovalModel, AutoTiers, CommitMessageModel, CompletionModel, InlineModel, resolveAutoApprovalModel, usableUtilityModels, utilityModelLabel } from '@shared/models'
 import { cn, tildify } from '../lib/utils'
 import { useStore, type SettingsSection } from '../store'
 import { LiveMarkdown } from './LiveMarkdown'
@@ -440,7 +439,7 @@ function ModelsSection(): ReactNode {
                   <div key={model.key} className="flex h-10 items-center gap-3 px-3.5">
                     <div className="min-w-0 flex-1">
                       <span className={cn('text-[12.5px]', model.enabled ? 'text-fg' : 'text-subtle')}>{model.name}</span>
-                      <span className="ml-2 font-mono text-[11px] text-subtle">{shownModelId(model.id)}</span>
+                      <span className="ml-2 font-mono text-[11px] text-subtle">{model.id}</span>
                     </div>
                     {model.custom && <span className="shrink-0 rounded bg-hover px-1.5 py-px text-[10.5px] text-muted">Custom</span>}
                     {model.custom && settings.customModels.some((entry) => entry.id === model.id && entry.subscription === model.subscription) && (
@@ -538,7 +537,7 @@ function AutoRouterPage({ onBack }: { onBack(): void }): ReactNode {
             <div key={id} className="flex h-10 items-center gap-3 px-3.5">
               <div className="min-w-0 flex-1">
                 <span className="text-[12.5px] text-fg">{nameOf(id)}</span>
-                <span className="ml-2 font-mono text-[11px] text-subtle">{shownModelId(id)}</span>
+                <span className="ml-2 font-mono text-[11px] text-subtle">{id}</span>
               </div>
               <Switch checked={router.tierModels[selected.ID].includes(id)} onChange={(on) => setModel(selected.ID, id, on)} label={`Route ${selected.DisplayName} to ${nameOf(id)}`} />
             </div>

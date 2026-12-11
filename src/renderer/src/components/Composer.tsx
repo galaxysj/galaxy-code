@@ -1,4 +1,3 @@
-import { TaskMark } from './TaskMark'
 import {
   AppWindow,
   ArrowUp,
@@ -1234,7 +1233,7 @@ export function Composer({ centered, edit, footer, agent }: { centered?: boolean
         ...mentions.files.map((file) => `File: ${file.path}`),
         ...mentions.skills.map((skill) => `Use the ${skill.name} skill: ${skill.path}`),
         ...files.map((file) => `Attached file: ${file.path}`),
-        ...mentions.terminals.map((terminal) => `Terminal ${terminal.name}:\n${terminal.text}`)
+        ...(mentions.terminals ?? []).map((terminal) => `Terminal ${terminal.name}:\n${terminal.text}`)
       ]
       const delivered = await window.galaxy.chats.tellAgent(chat.id, agent.id, [outgoing.trim(), ...notes].filter(Boolean).join('\n\n')).catch(() => false)
       if (!delivered) {

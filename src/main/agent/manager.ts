@@ -23,7 +23,6 @@ import {
   type WorktreeMergeResult,
   type WorktreeMergeStrategy,
   type WorktreeStatus,
-  type Effort,
   type AgentRunPatch
 } from '@shared/types'
 import { disposeAcp, runAcp } from '../engines/acp'

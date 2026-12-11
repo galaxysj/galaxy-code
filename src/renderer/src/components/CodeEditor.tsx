@@ -305,7 +305,8 @@ export function CodeEditor({ path, initial, line, onDirtyChange, onTextChange, o
         // Left alone after accepting: ask for the next suggestion where the cursor now is.
         // Typing or moving the cursor cancels it; added imports do not.
         let touched = false
-        const typing = editor.onDidType(() => { touched = true })
+        // onDidType runs in Monaco but is missing from its public typings.
+        const typing = (editor as unknown as { onDidType(listener: () => void): { dispose(): void } }).onDidType(() => { touched = true })
         const moving = editor.onDidChangeCursorPosition((event) => { if (event.source === 'mouse' || event.source === 'keyboard') touched = true })
         setTimeout(() => {
           typing.dispose()

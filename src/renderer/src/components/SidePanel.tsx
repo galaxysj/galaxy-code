@@ -19,7 +19,6 @@ import {
   ArrowLeft,
   ArrowRight,
   ChevronDown,
-  Copy,
   Code,
   ExternalLink,
   Eye,
@@ -68,7 +67,7 @@ import { basename, cn, formatBytes, languageForPath, plural, relativeTo } from '
 import { useStore, type OpenFile, type PanelTab } from '../store'
 import { LiveMarkdown } from './LiveMarkdown'
 import { Markdown } from './Markdown'
-import { Button, CopyButton, Dropdown, IconButton, MenuItem, MenuSeparator, Popover, Segmented, Spinner, TabFavicon, usePopoverShown, type DropdownOption } from './ui'
+import { Button, CopyButton, Dropdown, IconButton, MenuItem, Popover, Segmented, Spinner, TabFavicon, usePopoverShown, type DropdownOption } from './ui'
 import { DiffView, DiffStat } from './DiffView'
 import { AgentTimeline } from './timeline/Timeline'
 import { FileIcon as ProjectFileIcon, ProjectFilesPane } from './ProjectFiles'
