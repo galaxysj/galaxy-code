@@ -94,25 +94,25 @@ export const AutoTiers: { ID: string; DisplayName: string; Description: string; 
     ID: 'cost',
     DisplayName: 'Cost',
     Description: 'Routes each request to a low-cost model.',
-    Models: ['~anthropic/claude-haiku-latest', '~openai/gpt-luna-latest', '~z-ai/glm-flash-latest', '~deepseek/deepseek-flash-latest']
+    Models: ['anthropic/claude-haiku-5.5', 'openai/gpt-6-luna', 'z-ai/glm-5.3-flash', 'deepseek/deepseek-v4.1-flash']
   },
   {
     ID: 'balanced',
     DisplayName: 'Balanced',
     Description: 'Routes each request to a model that balances quality and cost.',
-    Models: ['~openai/gpt-terra-latest', '~anthropic/claude-sonnet-latest', '~deepseek/deepseek-pro-latest', '~google/gemini-flash-latest', '~moonshotai/kimi-latest', 'meta/muse-spark-1.3']
+    Models: ['openai/gpt-6.1-terra', 'anthropic/claude-sonnet-5.5', 'deepseek/deepseek-v4-pro-0813', 'google/gemini-3.7-flash', 'moonshotai/kimi-k3', 'meta/muse-spark-1.3']
   },
   {
     ID: 'performance',
     DisplayName: 'Performance',
     Description: 'Routes each request to a top-performing model.',
-    Models: ['~anthropic/claude-opus-latest', '~openai/gpt-sol-latest', '~google/gemini-pro-latest', '~z-ai/glm-latest', 'moonshotai/kimi-k3.1-pro', 'meta/muse-wonder']
+    Models: ['anthropic/claude-opus-5.5', 'openai/gpt-6.2-sol', 'google/gemini-3.1-pro-preview', 'z-ai/glm-5.4', 'moonshotai/kimi-k3.1-pro', 'meta/muse-wonder']
   },
   {
     ID: 'ultimate',
     DisplayName: 'Ultimate',
     Description: 'Routes each request to the most capable models available.',
-    Models: ['~openai/gpt-astra-latest', '~anthropic/claude-fable-latest']
+    Models: ['openai/gpt-6.2-astra', 'anthropic/claude-fable-5.2']
   }
 ]
 
@@ -993,8 +993,8 @@ export const ImageModel: ImageModelSpec[] = [
 
 /** Tab completion in the file editor. Settings picks one; the first entry is the default. Account entries show only while that account is on. */
 export const CompletionModel: AccountUtilityModelSpec[] = [
-  { DisplayName: 'Haiku', ID: '~anthropic/claude-haiku-latest', Subscription: 'Default' },
-  { DisplayName: 'Luna', ID: '~openai/gpt-luna-latest', Subscription: 'Default' },
+  { DisplayName: 'Haiku', ID: 'anthropic/claude-haiku-5.5', Subscription: 'Default' },
+  { DisplayName: 'Luna', ID: 'openai/gpt-6-luna', Subscription: 'Default' },
   { DisplayName: 'Auto', ID: 'openrouter/free', Subscription: 'Default' },
   { DisplayName: 'Haiku 5.5', ID: 'claude-haiku-5-5', Subscription: 'Claude' },
   { DisplayName: 'GPT-6 Luna', ID: 'gpt-6-luna', Subscription: 'Codex' }
@@ -1002,10 +1002,10 @@ export const CompletionModel: AccountUtilityModelSpec[] = [
 
 /** Ctrl+I inline edits in the file editor and terminal. The edit box picks one; the first entry is the default. Account entries show only while that account is on. */
 export const InlineModel: AccountUtilityModelSpec[] = [
-  { DisplayName: 'Haiku', ID: '~anthropic/claude-haiku-latest', Subscription: 'Default' },
-  { DisplayName: 'Luna', ID: '~openai/gpt-luna-latest', Subscription: 'Default' },
-  { DisplayName: 'Gemini Flash', ID: '~google/gemini-flash-latest', Subscription: 'Default' },
-  { DisplayName: 'Sonnet', ID: '~anthropic/claude-sonnet-latest', Subscription: 'Default' },
+  { DisplayName: 'Haiku', ID: 'anthropic/claude-haiku-5.5', Subscription: 'Default' },
+  { DisplayName: 'Luna', ID: 'openai/gpt-6-luna', Subscription: 'Default' },
+  { DisplayName: 'Gemini Flash', ID: 'google/gemini-3.7-flash', Subscription: 'Default' },
+  { DisplayName: 'Sonnet', ID: 'anthropic/claude-sonnet-5.5', Subscription: 'Default' },
   { DisplayName: 'Auto', ID: 'openrouter/free', Subscription: 'Default' },
   { DisplayName: 'Haiku 5.5', ID: 'claude-haiku-5-5', Subscription: 'Claude' },
   { DisplayName: 'Sonnet 5.5', ID: 'claude-sonnet-5-5', Subscription: 'Claude' },
@@ -1014,9 +1014,9 @@ export const InlineModel: AccountUtilityModelSpec[] = [
 
 /** Writes the message for Instant commit. Picked in Settings > Git; subscription entries show only while that account is on. */
 export const CommitMessageModel: AccountUtilityModelSpec[] = [
-  { DisplayName: 'Luna', ID: '~openai/gpt-luna-latest', Subscription: 'Default' },
-  { DisplayName: 'Haiku', ID: '~anthropic/claude-haiku-latest', Subscription: 'Default' },
-  { DisplayName: 'Gemini Flash', ID: '~google/gemini-flash-latest', Subscription: 'Default' },
+  { DisplayName: 'Luna', ID: 'openai/gpt-6-luna', Subscription: 'Default' },
+  { DisplayName: 'Haiku', ID: 'anthropic/claude-haiku-5.5', Subscription: 'Default' },
+  { DisplayName: 'Gemini Flash', ID: 'google/gemini-3.7-flash', Subscription: 'Default' },
   { DisplayName: 'Auto', ID: 'openrouter/free', Subscription: 'Default' },
   { DisplayName: 'Haiku 5.5', ID: 'claude-haiku-5-5', Subscription: 'Claude' },
   { DisplayName: 'Sonnet 5.5', ID: 'claude-sonnet-5-5', Subscription: 'Claude' },
