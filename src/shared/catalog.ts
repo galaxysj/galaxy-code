@@ -183,27 +183,8 @@ export const AUTO_FREE_STOP = 'free'
 /** Every stop Auto's picker can show, in order: Free, then the AutoTiers. */
 export const AUTO_STOP_IDS: string[] = [AUTO_FREE_STOP, ...AutoTiers.map((tier) => tier.ID)]
 
-/** Display names for the routable models. The '-latest' aliases are OpenRouter's, and each names the model it currently points at. */
-const ROUTABLE_NAMES: Record<string, string> = {
-  '~anthropic/claude-haiku-latest': 'Claude Haiku Latest',
-  '~anthropic/claude-sonnet-latest': 'Claude Sonnet Latest',
-  '~anthropic/claude-opus-latest': 'Claude Opus Latest',
-  '~anthropic/claude-fable-latest': 'Claude Fable Latest',
-  '~openai/gpt-luna-latest': 'GPT Luna Latest',
-  '~openai/gpt-terra-latest': 'GPT Terra Latest',
-  '~openai/gpt-sol-latest': 'GPT Sol Latest',
-  '~openai/gpt-astra-latest': 'GPT Astra Latest',
-  '~z-ai/glm-flash-latest': 'GLM Flash Latest',
-  '~z-ai/glm-latest': 'GLM Latest',
-  '~deepseek/deepseek-flash-latest': 'DeepSeek Flash Latest',
-  '~deepseek/deepseek-pro-latest': 'DeepSeek Pro Latest',
-  '~google/gemini-flash-latest': 'Gemini Flash Latest',
-  '~google/gemini-pro-latest': 'Gemini Pro Latest',
-  '~moonshotai/kimi-latest': 'Kimi Latest',
-  'meta/muse-spark-1.3': 'Muse Spark 1.3',
-  'meta/muse-wonder': 'Muse Wonder',
-  'moonshotai/kimi-k3.1-pro': 'Kimi K3.1 Pro'
-}
+/** Display names for routable models. Empty: every Auto tier model is named by its registry entry. */
+const ROUTABLE_NAMES: Record<string, string> = {}
 
 /** The name of a routable model, or its id when it has none. */
 export function routableModelName(id: string): string {
