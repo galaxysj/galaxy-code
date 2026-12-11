@@ -18,7 +18,7 @@ import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'reac
 import type { Chat, Project } from '@shared/types'
 import { cn, relativeTime } from '../lib/utils'
 import { useStore } from '../store'
-import { IconButton, MenuItem, MenuSeparator, Popover, Spinner } from './ui'
+import { Button, IconButton, MenuItem, MenuSeparator, Modal, Popover, Spinner } from './ui'
 import { ChatMenu } from './ChatMenu'
 
 const PAGE = 6
