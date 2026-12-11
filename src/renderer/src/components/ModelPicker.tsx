@@ -63,6 +63,8 @@ function AutoTierDropdown({ model, onPick }: { model: ResolvedModel; onPick(key:
   )
 }
 
+const CREDIT_LOCK_NOTE = "You've used all your credits. Add a BYOK key or credits to keep using other models."
+
 function useCreditLock(): { locked: boolean; note: boolean; isLocked(model: ResolvedModel): boolean } {
   const locked = useStore((s) => s.creditsLocked)
   const secrets = useStore((s) => s.secrets)
@@ -283,7 +285,7 @@ function ListPicker({ noUltra }: { noUltra: boolean }): ReactNode {
   const autoKey = config.acp ? models.find((m) => m.auto)?.key : subscription === 'Default' ? AUTO_MODEL.key : undefined
   const showAuto = !!autoKey && !needle
   const showUltra = !!model && !auto && !noUltra
-  const { locked, isLocked } = useCreditLock()
+  const { locked, note, isLocked } = useCreditLock()
   // Searching lists every model, including the ones turned off; otherwise only the enabled ones of the subscription.
   const visible = models.filter((m) => !m.auto && (needle ? m.name.toLowerCase().includes(needle) || m.id.toLowerCase().includes(needle) : m.enabled && !isLocked(m) && m.subscription === subscription))
   const current = { effort, ultra, fast, ultrafast }
@@ -355,6 +357,7 @@ function ListPicker({ noUltra }: { noUltra: boolean }): ReactNode {
           )}
           {/* Auto and Premium pick the model themselves, so the list stays closed until it is turned off or a search starts. */}
           {(!auto || !!needle) && <div className="shrink-0 p-[5px]">
+            {note && <p className="px-2 pb-2 pt-1 text-[11.5px] leading-snug text-subtle">{CREDIT_LOCK_NOTE}</p>}
             {visible.length === 0 && <div className="px-3 py-6 text-center text-[12px] text-subtle">{subscription ? 'No models match.' : 'Choose a signed-in subscription or Galaxy.'}</div>}
             {visible.map((entry) => {
               const checked = entry.key === model?.key
