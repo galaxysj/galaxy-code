@@ -65,15 +65,6 @@ export interface ChatPanel {
   panelTabs: PanelTab[]
   panelTab: string
   panelOpen: boolean
-  /** The side panel fills the window, hiding the chat. */
-  panelMaximized: boolean
-  /** While maximized, the chat itself is the selected tab. */
-  chatTabActive: boolean
-  /** The subagent open in the main area, by its agent item id; null shows the chat itself. */
-  mainAgent: string | null
-  /** Subagent tabs the user has opened and not closed; they stay while the chat or another subagent is in view. */
-  openAgents: string[]
-  agentRuns: Record<string, AgentRun>
   openFiles: OpenFile[]
 }
 
@@ -208,6 +199,15 @@ const prefs = loadPrefs()
 /** Whether the user closed the chat overview themselves; it then does not open on its own. */
 interface State {
   ready: boolean
+  /** The side panel fills the window, hiding the chat. */
+  panelMaximized: boolean
+  /** While maximized, the chat itself is the selected tab. */
+  chatTabActive: boolean
+  /** The subagent open in the main area, by its agent item id; null shows the chat itself. */
+  mainAgent: string | null
+  /** Subagent tabs the user has opened and not closed; they stay while the chat or another subagent is in view. */
+  openAgents: string[]
+  agentRuns: Record<string, AgentRun>
   platform: string
   homeDir: string
   version: string

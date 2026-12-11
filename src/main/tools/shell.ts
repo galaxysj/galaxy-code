@@ -386,13 +386,13 @@ export const createRepoTool: ToolDef = {
     }
   },
   present(input, ctx) {
-    return { title: 'Created git repository', detail: displayPath(resolvePath(str(input, 'path') ?? '.', ctx.cwd)) }
+    return { title: 'Created git repository', detail: displayPath(ctx.cwd, resolvePath(ctx.cwd, str(input, 'path') ?? '.')) }
   },
   approval(input, ctx) {
-    return { action: { tool: 'CreateRepo', path: resolvePath(str(input, 'path') ?? '.', ctx.cwd), working_directory: ctx.cwd } }
+    return { action: { tool: 'CreateRepo', path: resolvePath(ctx.cwd, str(input, 'path') ?? '.'), working_directory: ctx.cwd } }
   },
   async execute(input, ctx) {
-    const path = resolvePath(str(input, 'path') ?? '.', ctx.cwd)
+    const path = resolvePath(ctx.cwd, str(input, 'path') ?? '.')
     if (await exists(join(path, '.git'))) return { text: `${path} is already a git repository.` }
     await mkdir(path, { recursive: true })
     const branch = str(input, 'branch')

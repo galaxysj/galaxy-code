@@ -49,7 +49,7 @@ class ClaudeWorker {
         else await new Promise<void>((resolve) => (self.wake = resolve))
       }
     }
-    this.q = query({
+    const q = query({
       prompt: input(),
       options: {
         cwd: tmpdir(),
@@ -65,9 +65,10 @@ class ClaudeWorker {
         ...(executable ? { pathToClaudeCodeExecutable: executable } : {})
       }
     })
+    this.q = q
     void (async () => {
       try {
-        for await (const message of this.q) this.onMessage?.(message as unknown as Json)
+        for await (const message of q) this.onMessage?.(message as unknown as Json)
       } catch {
         // The failure reaches the waiting request through close().
       }

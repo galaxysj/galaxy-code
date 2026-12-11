@@ -1,6 +1,6 @@
 import type { ProviderId } from './catalog'
 import type {
-  Effort, AgentRunPatch, PagePromptInput, PagePromptAnswer,
+  AgentRunPatch, PagePromptInput, PagePromptAnswer,
   AccountId,
   AnalyticsRow,
   UsageReport,

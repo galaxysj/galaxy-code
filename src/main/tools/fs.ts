@@ -418,14 +418,14 @@ export const deleteTool: ToolDef = {
   },
   present(input, ctx) {
     const paths = Array.isArray(input.paths) ? input.paths.map(String) : []
-    return { title: paths.length === 1 ? `Delete ${basename(paths[0])}` : `Delete ${plural(paths.length, 'file')}`, detail: paths.length === 1 ? displayPath(resolvePath(paths[0], ctx.cwd)) : undefined }
+    return { title: paths.length === 1 ? `Delete ${basename(paths[0])}` : `Delete ${plural(paths.length, 'file')}`, detail: paths.length === 1 ? displayPath(ctx.cwd, resolvePath(ctx.cwd, paths[0])) : undefined }
   },
   approval(input, ctx) {
-    const paths = (Array.isArray(input.paths) ? input.paths.map(String) : []).map((path) => resolvePath(path, ctx.cwd))
+    const paths = (Array.isArray(input.paths) ? input.paths.map(String) : []).map((path) => resolvePath(ctx.cwd, path))
     return { action: { tool: 'Delete', paths, working_directory: ctx.cwd, outside_working_directory: paths.some((path) => path !== ctx.cwd && !path.startsWith(ctx.cwd + sep)) } }
   },
   async execute(input, ctx) {
-    const paths = (Array.isArray(input.paths) ? input.paths.map(String) : []).map((path) => resolvePath(path, ctx.cwd))
+    const paths = (Array.isArray(input.paths) ? input.paths.map(String) : []).map((path) => resolvePath(ctx.cwd, path))
     if (!paths.length) throw new ToolInputError('Give at least one path.')
     const diffs: FileDiff[] = []
     for (const path of paths) {
@@ -459,16 +459,16 @@ export const notebookTool: ToolDef = {
     required: ['path', 'cell_index', 'mode']
   },
   present(input, ctx) {
-    const path = resolvePath(str(input, 'path', true), ctx.cwd)
-    return { title: `Edit ${basename(path)}`, detail: displayPath(path) }
+    const path = resolvePath(ctx.cwd, str(input, 'path', true))
+    return { title: `Edit ${basename(path)}`, detail: displayPath(ctx.cwd, path) }
   },
   approval(input, ctx) {
-    const path = resolvePath(str(input, 'path', true), ctx.cwd)
+    const path = resolvePath(ctx.cwd, str(input, 'path', true))
     if (path.startsWith(ctx.cwd + sep)) return null
     return { action: { tool: 'EditNotebook', path, mode: input.mode, working_directory: ctx.cwd, outside_working_directory: true } }
   },
   async execute(input, ctx) {
-    const path = resolvePath(str(input, 'path', true), ctx.cwd)
+    const path = resolvePath(ctx.cwd, str(input, 'path', true))
     const before = await readFile(path, 'utf8')
     const notebook = JSON.parse(before) as { cells: NotebookCell[] }
     if (!Array.isArray(notebook.cells)) throw new ToolInputError('This file has no notebook cells.')
