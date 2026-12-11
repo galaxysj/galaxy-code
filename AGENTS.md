@@ -32,7 +32,7 @@ No ESLint or Prettier configuration is currently provided; avoid unrelated forma
 
 ## Testing Guidelines
 
-No automated test suite, test script, or coverage threshold is currently configured. Run `npm run typecheck` and `npm run build` for code changes, then manually exercise affected flows with `npm run dev`. For provider changes, verify connection, streaming, cancellation, and approvals when credentials are available. Report untested paths explicitly. If adding automated tests, document the runner, naming convention, and command.
+Unit tests run with Vitest: `npm test`. Tests live in `tests/` under `main/` or `shared/` folders, mirror the `src/` path, and end in `.test.ts`. Import shared code through the `@shared/*` alias. Run `npm test`, `npm run typecheck` and `npm run build` for code changes, then manually exercise affected flows with `npm run dev`. For provider changes, verify connection, streaming, cancellation, and approvals when credentials are available. Report untested paths explicitly. If adding automated tests, document the runner, naming convention, and command.
 
 ## Commit & Pull Request Guidelines
 
