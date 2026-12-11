@@ -809,6 +809,17 @@ export const AgentModel: AgentModelSpec[] = [
     Off: true
   },
   {
+    DisplayName: 'Muse Ember 1.1',
+    ID: 'meta/muse-ember-1.1:free',
+    ContextOptions: [272_000, 1_048_576],
+    Subscription: 'Default',
+    Efforts: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+    DefaultEffort: 'max',
+    FastMode: false,
+    Free: true,
+    Off: true
+  },
+  {
     DisplayName: 'Muse Spark 1.3',
     ID: 'meta/muse-spark-1.3',
     ContextOptions: [272_000, 1_048_576],
