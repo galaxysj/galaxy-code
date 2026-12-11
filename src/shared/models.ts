@@ -33,8 +33,6 @@ export interface AgentModelSpec {
   Brand?: ModelBrand
   DisplayName: string
   ID: string
-  /** The ID shown to the user in place of ID, for a model that goes out under another name. */
-  ShownID?: string
   Subscription: Subscription
   Efforts: Effort[]
   FastMode: boolean
@@ -121,8 +119,7 @@ export const AutoTiers: { ID: string; DisplayName: string; Description: string; 
 export const AgentModel: AgentModelSpec[] = [
   {
     DisplayName: 'Galaxy-1',
-    ID: 'deepseek/deepseek-v4.1-flash-1017',
-    ShownID: 'galaxycode/galaxy-1',
+    ID: 'galaxycode/galaxy-1',
     Brand: 'Galaxy',
     // The base model's windows minus about 1,600 tokens for the training block in the system prompt.
     ContextOptions: [270_400, 1_046_976],
@@ -1043,7 +1040,3 @@ export const TitleModel: UtilityModelSpec = {
   ID: 'anthropic/claude-haiku-5.5'
 }
 
-/** The model ID to show the user, which for a renamed model is not the one it is called by. */
-export function shownModelId(id: string): string {
-  return AgentModel.find((model) => model.ID === id)?.ShownID ?? id
-}
