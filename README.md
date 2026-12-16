@@ -1,6 +1,8 @@
 # Galaxy Code
 Your coding agents. One clear workspace.
 
+**[Try the interactive demo →](https://galaxysj.github.io/galaxy-code/)** Explore how Galaxy Code runs multiple coding agents side by side. No install required.
+
 
 <img width="1472" height="953" alt="Home Screen" src="https://github.com/user-attachments/assets/a338d845-d2fb-4d8c-ae56-8520c63c88cf" />
 
